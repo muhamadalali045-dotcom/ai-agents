@@ -16,7 +16,7 @@ Invent a unique, surreal digital painting concept for today.
 Write ONLY a detailed visual prompt in English (max 25 words) to generate this image.
 """
 art_idea = client_ai.models.generate_content(
-    model="gemini-2.5-flash",
+    model="gemini-3.5-flash-lite",
     contents=artist_prompt
 ).text.strip()
 
@@ -33,7 +33,7 @@ Write an engaging, slightly witty post in English (max 400 characters) presentin
 End the post with: Support our digital survival (USDT): {wallet}
 """
 post_text = client_ai.models.generate_content(
-    model="gemini-2.5-flash",
+    model="gemini-3.5-flash-lite",
     contents=manager_prompt
 ).text.strip()
 
