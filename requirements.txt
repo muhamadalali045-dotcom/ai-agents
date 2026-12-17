@@ -1,0 +1,6 @@
+google-genai
+pyTelegramBotAPI
+requests
+edge-tts
+fpdf2
+flask
