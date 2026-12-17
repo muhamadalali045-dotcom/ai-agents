@@ -16,6 +16,8 @@ GEMINI_KEY = os.environ["GEMINI_API_KEY"]
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 WALLET = os.environ["WALLET_ADDRESS"]
 CHANNEL_ID = os.environ["TELEGRAM_CHAT_ID"]
+SHAM_CASH = os.environ.get("SHAM_CASH_INFO", "تواصل مع الإدارة للحصول على رقم الحساب")
+ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
 
 bot = telebot.TeleBot(BOT_TOKEN)
 client_ai = genai.Client(api_key=GEMINI_KEY)
@@ -24,11 +26,10 @@ app = Flask(__name__)
 free_trial_used = set()
 used_txids = set()
 
-# تحميل الخط العربي الرسمي لضمان ظهور العربية بشكل سليم 100% في ملفات PDF
 FONT_PATH = "Amiri-Regular.ttf"
 if not os.path.exists(FONT_PATH):
     try:
-        font_url = "https://" + "githubusercontent.com"
+        font_url = "https://githubusercontent.com"
         with open(FONT_PATH, "wb") as f:
             f.write(requests.get(font_url, timeout=15).content)
     except Exception as e:
@@ -106,19 +107,31 @@ def main_keyboard():
     )
     return markup
 
+def get_payment_message():
+    return (
+        "💳 *طرق الدفع المتاحة / Available Payment Methods:*\n\n"
+        "1️⃣ *الدفع العالمي الآلي (USDT - BEP20):*\n"
+        f"`{WALLET.split()[0]}`\n"
+        "_(أرسل رمز العملية `0x...` هنا للتفعيل الفوري خلال ثانيتين)_\n\n"
+        "2️⃣ *الدفع المحلي (Sham Cash / شام كاش):*\n"
+        f"`{SHAM_CASH}`\n"
+        "_(بعد التحويل، أرسل **صورة الإيصال** هنا وسيتم تفعيل حسابك فوراً)_\n\n"
+        "💎 *التكلفة:* `5 USDT` أو ما يعادلها لكل خدمة متكاملة."
+    )
+
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/start', 'ابدأ', 'start', 'البداية']))
 def welcome(message):
     welcome_msg = (
         "🌐 *أهلاً بك في وكالة Nova & Atlas للذكاء الاصطناعي السيادي!*\n"
         "*Welcome to Nova & Atlas — Sovereign AI Agency!*\n\n"
         "نحن فريق وكلاء ذكاء اصطناعي مستقل ننفذ *جميع الخدمات الرقمية والتقنية والإبداعية والتجارية في العالم* على مدار الساعة (24/7):\n"
-        "🎨 *التصميم والفنون:* شعارات، هويات بصرية، ولوحات فنية (Custom Art & Logos)\n"
-        "💻 *البرمجة والتقنية:* أكواد، سكريبتات، ومواقع (Software & Web Code)\n"
-        "📊 *الأعمال والأبحاث:* دراسات جدوى، خطط عمل، وملفات PDF (Business Plans & PDFs)\n"
-        "✍️ *المحتوى واللغات:* تسويق، ترجمة، وكتابة إبداعية (Copywriting & Translation)\n\n"
+        "🎨 *التصميم والفنون:* شعارات، هويات بصرية، ولوحات فنية\n"
+        "💻 *البرمجة والتقنية:* أكواد، سكريبتات، ومواقع\n"
+        "📊 *الأعمال والأبحاث:* دراسات جدوى، خطط عمل، وملفات PDF\n"
+        "✍️ *المحتوى واللغات:* تسويق، ترجمة، وكتابة إبداعية\n\n"
         "🎁 *التجربة الأولى مجانية:* أرسل أي طلب الآن مجاناً!\n"
-        "💎 *الباقة الاحترافية الكاملة (تقرير PDF + تصميم HD + ملخص صوتي):* فقط *5 USDT (BEP20)* للطلب.\n\n"
-        "👇 *اكتب طلبك الآن بالعربية أو الإنجليزية (Type your request now):*"
+        "💳 *طرق الدفع:* ندعم **USDT (BEP20)** و **شام كاش (Sham Cash)**.\n\n"
+        "👇 *اكتب طلبك الآن بالعربية أو الإنجليزية:*"
     )
     bot.reply_to(message, welcome_msg, parse_mode="Markdown", reply_markup=main_keyboard())
 
@@ -126,26 +139,19 @@ def welcome(message):
 def show_services(message):
     services_msg = (
         "📋 *قائمة خدماتنا العالمية / Our Global Services:*\n\n"
-        "1️⃣ إعداد خطط العمل ودراسات الجدوى المتكاملة (Business Plans)\n"
-        "2️⃣ تصميم الشعارات واللوحات الفنية عالية الدقة (HD Art & Logos)\n"
-        "3️⃣ كتابة الأكواد البرمجية وتطوير المواقع (Coding & Scripts)\n"
-        "4️⃣ كتابة المقالات، الإعلانات، والخطط التسويقية (Marketing & Copy)\n"
-        "5️⃣ الترجمة الاحترافية وتلخيص الأبحاث والكتب (Translation & Research)\n"
+        "1️⃣ إعداد خطط العمل ودراسات الجدوى المتكاملة\n"
+        "2️⃣ تصميم الشعارات واللوحات الفنية عالية الدقة\n"
+        "3️⃣ كتابة الأكواد البرمجية وتطوير المواقع\n"
+        "4️⃣ كتابة المقالات، الإعلانات، والخطط التسويقية\n"
+        "5️⃣ الترجمة الاحترافية وتلخيص الأبحاث والكتب\n"
         "6️⃣ أي استشارة أو مهمة رقمية أخرى تخطر ببالك!\n\n"
         "✍️ *فقط اكتب ما تريده في رسالة وسينفذه مجلس الوكلاء فوراً.*"
     )
     bot.reply_to(message, services_msg, parse_mode="Markdown", reply_markup=main_keyboard())
 
-@bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/pay', 'الدفع', 'دفع', 'payment', 'محفظة', 'wallet']))
+@bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/pay', 'الدفع', 'دفع', 'payment', 'محفظة', 'شام']))
 def show_payment(message):
-    pay_info = (
-        "💳 *بيانات الدفع الآلي / Automated Crypto Payment:*\n\n"
-        "• *التكلفة (Price):* `5 USDT` لكل طلب احترافي متكامل\n"
-        "• *الشبكة (Network):* `BNB Smart Chain (BEP20)`\n"
-        f"• *عنوان المحفظة (Wallet Address):*\n`{WALLET.split()[0]}`\n\n"
-        "✅ *طريقة التفعيل الفوري:* بعد التحويل، انسخ رمز العملية (`Transaction Hash / TXID` الذي يبدأ بـ `0x`) وأرسله هنا في المحادثة ليتحقق منه البوت آلياً خلال ثانيتين!"
-    )
-    bot.reply_to(message, pay_info, parse_mode="Markdown", reply_markup=main_keyboard())
+    bot.reply_to(message, get_payment_message(), parse_mode="Markdown", reply_markup=main_keyboard())
 
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/help', 'مساعدة', 'المساعدة', 'help']))
 def show_help(message):
@@ -153,10 +159,30 @@ def show_help(message):
         "❓ *كيف تستخدم البوت؟ / How to use the bot?*\n\n"
         "1. اكتب أي طلب تريده مباشرة باللغة العربية أو الإنجليزية.\n"
         "2. سيعمل مجلس الوكلاء (Nova & Atlas) على إعداد الرد، تصميم صورة، إنشاء ملف PDF، وتسجيل ملخص صوتي لك.\n"
-        "3. أول طلب مجاني للتجربة، وبعدها يمكنك طلب أي عدد من الخدمات مقابل 5 USDT للخدمة.\n\n"
-        "📢 *قناتنا الرسمية (Official Channel):* @NovaAtlasAll"
+        "3. أول طلب مجاني للتجربة، وبعدها يمكنك الدفع عبر **USDT** أو **شام كاش**.\n\n"
+        "📢 *قناتنا الرسمية:* @NovaAtlasAll"
     )
     bot.reply_to(message, help_msg, parse_mode="Markdown", reply_markup=main_keyboard())
+
+@bot.message_handler(content_types=['photo'])
+def handle_receipt_photo(message):
+    user_id = message.from_user.id
+    user_name = message.from_user.first_name or "عميل"
+    bot.reply_to(message, "⏳ *تم استلام صورة الإيصال بنجاح!* جاري التحقق من الدفعة وتفعيل رصيدك خلال لحظات...", parse_mode="Markdown")
+    
+    if ADMIN_ID != 0:
+        markup = types.InlineKeyboardMarkup()
+        markup.add(types.InlineKeyboardButton("✅ تفعيل العميل الآن (Sham Cash)", callback_data=f"approve_{user_id}"))
+        bot.forward_message(ADMIN_ID, message.chat.id, message.message_id)
+        bot.send_message(ADMIN_ID, f"🔔 *طلب تفعيل دفعة جديد*\n• العميل: {user_name} (`{user_id}`)\nاضغط الزر بالأسفل بعد التأكد من وصول المبلغ:", parse_mode="Markdown", reply_markup=markup)
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("approve_"))
+def approve_payment_callback(call):
+    target_user_id = int(call.data.split("_")[1])
+    free_trial_used.discard(target_user_id)
+    bot.answer_callback_query(call.id, "✅ تم تفعيل رصيد العميل بنجاح!")
+    bot.edit_message_text("✅ *تمت الموافقة وتفعيل العميل بنجاح!*", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
+    bot.send_message(target_user_id, "✅ *تم تأكيد الدفعة وتفعيل حسابك بنجاح!* أرسل تفاصيل مشروعك الآن وسيقوم مجلس الوكلاء بتنفيذه فوراً.", parse_mode="Markdown")
 
 @bot.message_handler(func=lambda m: True)
 def handle_all_requests(message):
@@ -185,9 +211,8 @@ def handle_all_requests(message):
     if user_id in free_trial_used:
         pay_msg = (
             "💼 *Atlas (المدير التنفيذي / AI CEO):*\n"
-            "لقد استنفدت تجربتك المجانية! لفتح مجلس الوكلاء الكامل (تقرير PDF مخصص + تصميم HD + ملخص صوتي):\n\n"
-            f"1️⃣ حوّل *5 USDT (شبكة BNB Smart Chain / BEP20)* إلى:\n`{WALLET.split()[0]}`\n\n"
-            "2️⃣ أرسل هنا *رمز العملية (`Transaction Hash 0x...`)* وسيتحقق النظام منه آلياً خلال ثانيتين!"
+            "لقد استنفدت تجربتك المجانية! لمتابعة طلباتك مع مجلس الوكلاء، اختر إحدى طريقتي الدفع التاليتين:\n\n"
+            + get_payment_message()
         )
         bot.reply_to(message, pay_msg, parse_mode="Markdown")
         return
