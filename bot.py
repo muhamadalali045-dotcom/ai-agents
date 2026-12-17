@@ -182,7 +182,7 @@ def show_help(message):
         "1. اكتب أي طلب تريده مباشرة باللغة العربية أو الإنجليزية.\n"
         "2. سيعمل مجلس الوكلاء (Nova & Atlas) على إعداد الرد، تصميم صورة، إنشاء ملف PDF، وتسجيل ملخص صوتي لك.\n"
         "3. أول طلب مجاني للتجربة، وبعدها يمكنك الدفع عبر **USDT** أو **شام كاش**.\n\n"
-        "📢 *قناتنا الرسمية:* @NovaAtlasAll"
+        "📢 *قناتنا الرسمية:* https://t.me/NovaAtlasAIl"
     )
     bot.reply_to(message, help_msg, parse_mode="Markdown", reply_markup=main_keyboard())
 
