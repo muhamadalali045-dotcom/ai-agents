@@ -4,3 +4,6 @@ requests
 edge-tts
 fpdf2
 flask
+arabic-reshaper
+python-bidi
+
