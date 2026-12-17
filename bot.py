@@ -1,4 +1,5 @@
 import os
+import re
 import asyncio
 import urllib.parse
 import threading
@@ -26,14 +27,29 @@ app = Flask(__name__)
 free_trial_used = set()
 used_txids = set()
 
-FONT_PATH = "Amiri-Regular.ttf"
-if not os.path.exists(FONT_PATH):
+# البحث عن خط يدعم العربية في النظام أو تحميله من مصدر موثوق
+def get_arabic_font_path():
+    system_paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "Cairo-Regular.ttf"
+    ]
+    for path in system_paths:
+        if os.path.exists(path) and os.path.getsize(path) > 50000:
+            return path
     try:
-        font_url = "https://githubusercontent.com"
-        with open(FONT_PATH, "wb") as f:
-            f.write(requests.get(font_url, timeout=15).content)
+        font_url = "https://" + "cdn.jsdelivr.net/gh/google/fonts@main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf"
+        r = requests.get(font_url, timeout=15)
+        if r.status_code == 200 and len(r.content) > 50000:
+            with open("Cairo-Regular.ttf", "wb") as f:
+                f.write(r.content)
+            return "Cairo-Regular.ttf"
     except Exception as e:
-        print("Font download error:", e)
+        print("Font fetch error:", e)
+    return None
+
+FONT_PATH = get_arabic_font_path()
 
 @app.route('/')
 def home():
@@ -63,25 +79,31 @@ def verify_bsc_tx(txid):
     return False
 
 def format_multilingual_text(text):
-    reshaped = arabic_reshaper.reshape(text)
-    return get_display(reshaped)
+    # تنظيف الرموز البرمجية مثل ** و ### و ` قبل الطباعة
+    clean = re.sub(r'[#*`]', '', text).strip()
+    if any('\u0600' <= c <= '\u06FF' for c in clean):
+        reshaped = arabic_reshaper.reshape(clean)
+        return get_display(reshaped)
+    return clean
 
 def create_pdf(title, content, filename="deliverable.pdf"):
     pdf = FPDF()
     pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
     has_arabic = any('\u0600' <= c <= '\u06FF' for c in content)
     
-    if os.path.exists(FONT_PATH) and os.path.getsize(FONT_PATH) > 10000:
-        pdf.add_font("CustomFont", "", FONT_PATH)
-        pdf.set_font("CustomFont", size=15)
+    font_file = FONT_PATH or get_arabic_font_path()
+    if font_file:
+        pdf.add_font("UniFont", "", font_file)
+        pdf.set_font("UniFont", size=15)
         align = "R" if has_arabic else "C"
-        pdf.cell(0, 10, format_multilingual_text(title), ln=True, align=align)
+        pdf.cell(0, 12, format_multilingual_text(title), ln=True, align=align)
         pdf.ln(6)
-        pdf.set_font("CustomFont", size=12)
+        pdf.set_font("UniFont", size=11)
         for line in content.splitlines():
-            clean_line = line.replace("**", "").replace("###", "").replace("##", "").strip()
+            clean_line = format_multilingual_text(line)
             if clean_line:
-                pdf.multi_cell(0, 8, format_multilingual_text(clean_line), align="R" if has_arabic else "L")
+                pdf.multi_cell(0, 8, clean_line, align="R" if has_arabic else "L")
             else:
                 pdf.ln(4)
     else:
