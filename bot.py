@@ -26,12 +26,11 @@ bot = telebot.TeleBot(BOT_TOKEN)
 client_ai = genai.Client(api_key=GEMINI_KEY)
 app = Flask(__name__)
 
-# أرصدة المشاريع وسجل الإحالات
-user_credits = {}       # عدد المشاريع المتاحة لكل مستخدم (الافتراضي 1 مجاني)
+user_credits = {}
 used_txids = set()
 chat_mode_users = set()
-referred_by = {}        # من دعا هذا المستخدم
-affiliate_stats = {}    # {"referrals": 0, "earnings": 0.0}
+referred_by = {}
+affiliate_stats = {}
 
 daily_stats = {
     "date": datetime.now().strftime("%Y-%m-%d"),
@@ -46,7 +45,7 @@ def get_credits(uid):
     if uid == ADMIN_ID and ADMIN_ID != 0:
         return 999
     if uid not in user_credits:
-        user_credits[uid] = 1  # مشروع أول مجاني
+        user_credits[uid] = 1
     return user_credits[uid]
 
 def check_reset_daily():
@@ -80,28 +79,40 @@ def ask_gemini_resilient(prompt):
             time.sleep(5)
     raise RuntimeError("AI Server temporarily busy.")
 
-def get_arabic_font_path():
+# تحميل وضمان وجود خط يدعم العربية والإنجليزية 100%
+def ensure_unicode_font():
+    local_font = "Amiri-Regular.ttf"
+    if os.path.exists(local_font) and os.path.getsize(local_font) > 50000:
+        return local_font
+
     system_paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "Cairo-Regular.ttf"
+        "/usr/share/fonts/truetype/freefont/FreeSerif.ttf"
     ]
     for path in system_paths:
         if os.path.exists(path) and os.path.getsize(path) > 50000:
             return path
-    try:
-        font_url = "https://jsdelivr.net"
-        r = requests.get(font_url, timeout=15)
-        if r.status_code == 200 and len(r.content) > 50000:
-            with open("Cairo-Regular.ttf", "wb") as f:
-                f.write(r.content)
-            return "Cairo-Regular.ttf"
-    except Exception as e:
-        print("Font fetch error:", e)
+
+    # تحميل الخط من روابط موثوقة إذا لم يوجد محلياً
+    urls = [
+        "https://githubusercontent.com",
+        "https://github.com",
+        "https://github.com"
+    ]
+    for url in urls:
+        try:
+            r = requests.get(url, timeout=20)
+            if r.status_code == 200 and len(r.content) > 50000:
+                with open(local_font, "wb") as f:
+                    f.write(r.content)
+                print("Downloaded Arabic font successfully from:", url)
+                return local_font
+        except Exception as e:
+            print("Font download attempt failed:", e)
     return None
 
-FONT_PATH = get_arabic_font_path()
+FONT_PATH = ensure_unicode_font()
 
 @app.route('/')
 def home():
@@ -153,39 +164,62 @@ def reward_referrer(buyer_id, commission=1.0):
             except Exception:
                 pass
 
-def format_multilingual_text(text):
-    clean = re.sub(r'[#*`]', '', text).strip()
+# تنظيف النص من الإيموجي وتهيئة الحروف العربية للطباعة السليمة في PDF
+def sanitize_and_shape(text):
+    # إزالة رموز الماركداون والإيموجي التي تسبب توقف خط PDF
+    clean = re.sub(r'[#*`]', '', text)
+    clean = re.sub(r'[^\w\s\u0600-\u06FF\.,:;!\?\-\(\)\[\]\/\+=\$\%\&\@\n]', ' ', clean)
+    clean = re.sub(r' +', ' ', clean).strip()
+    if not clean:
+        return ""
     if any('\u0600' <= c <= '\u06FF' for c in clean):
-        reshaped = arabic_reshaper.reshape(clean)
-        return get_display(reshaped)
+        try:
+            reshaped = arabic_reshaper.reshape(clean)
+            return get_display(reshaped)
+        except Exception:
+            return clean
     return clean
 
-def create_pdf(title, content, filename="deliverable.pdf"):
-    pdf = FPDF()
+def create_pdf(title, content, filename):
+    global FONT_PATH
+    if not FONT_PATH or not os.path.exists(FONT_PATH):
+        FONT_PATH = ensure_unicode_font()
+
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_margins(left=15, top=15, right=15)
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
-    has_arabic = any('\u0600' <= c <= '\u06FF' for c in content)
     
-    font_file = FONT_PATH or get_arabic_font_path()
-    if font_file:
-        pdf.add_font("UniFont", "", font_file)
-        pdf.set_font("UniFont", size=15)
-        align = "R" if has_arabic else "C"
-        pdf.cell(0, 12, format_multilingual_text(title), ln=True, align=align)
-        pdf.ln(6)
-        pdf.set_font("UniFont", size=11)
-        for line in content.splitlines():
-            clean_line = format_multilingual_text(line)
+    has_arabic = any('\u0600' <= c <= '\u06FF' for c in content)
+    effective_width = pdf.w - pdf.l_margin - pdf.r_margin
+
+    if FONT_PATH and os.path.exists(FONT_PATH):
+        pdf.add_font("ArabicFont", fname=FONT_PATH)
+        pdf.set_font("ArabicFont", size=16)
+        
+        shaped_title = sanitize_and_shape(title)
+        if shaped_title:
+            pdf.multi_cell(effective_width, 10, shaped_title, align="C")
+        pdf.ln(5)
+        
+        pdf.set_font("ArabicFont", size=11)
+        for raw_line in content.splitlines():
+            clean_line = sanitize_and_shape(raw_line)
             if clean_line:
-                pdf.multi_cell(0, 8, clean_line, align="R" if has_arabic else "L")
+                pdf.set_x(pdf.l_margin)
+                pdf.multi_cell(effective_width, 7.5, clean_line, align="R" if has_arabic else "L")
             else:
-                pdf.ln(4)
+                pdf.ln(3)
     else:
+        # خط احتياطي فقط في حال فشل تحميل الخط العربي
         pdf.set_font("Helvetica", "B", 15)
-        pdf.cell(0, 10, title.encode('latin-1', 'replace').decode('latin-1'), ln=True, align="C")
-        pdf.ln(6)
+        safe_title = title.encode('latin-1', 'ignore').decode('latin-1') or "Nova & Atlas AI Report"
+        pdf.cell(0, 10, safe_title, ln=True, align="C")
+        pdf.ln(5)
         pdf.set_font("Helvetica", "", 11)
-        pdf.multi_cell(0, 7, content.encode('latin-1', 'replace').decode('latin-1'))
+        safe_body = content.encode('latin-1', 'ignore').decode('latin-1')
+        pdf.multi_cell(effective_width, 7, safe_body)
+
     pdf.output(filename)
 
 async def generate_voice(text, is_arabic=False, filename="voice.mp3"):
@@ -227,7 +261,6 @@ def welcome(message):
     daily_stats["visitors"].add(user_id)
     chat_mode_users.discard(user_id)
 
-    # التقاط كود الإحالة إذا دخل المستخدم عبر رابط دعوة
     parts = message.text.strip().split()
     if len(parts) > 1 and parts[1].startswith("ref_"):
         try:
@@ -252,7 +285,6 @@ def welcome(message):
     )
     bot.reply_to(message, welcome_msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
 
-# زر نظام الإحالة بالعمولة
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['اربح معنا', 'affiliate', '/ref']))
 def show_affiliate(message):
     user_id = message.from_user.id
@@ -443,7 +475,8 @@ def handle_all_requests(message):
     
     1. Fulfill ANY request in the world with world-class expertise.
     2. Write the entire response in the EXACT same language the client used.
-    3. Also provide a short 15-word English image prompt on a separate line starting with IMAGE_PROMPT: to illustrate this project.
+    3. Do NOT use emojis inside the main text so it formats cleanly in official PDF reports.
+    4. Also provide a short 15-word English image prompt on a separate line starting with IMAGE_PROMPT: to illustrate this project.
     """
     
     response = ask_gemini_resilient(council_prompt)
@@ -455,42 +488,65 @@ def handle_all_requests(message):
             img_prompt = line.replace("IMAGE_PROMPT:", "").strip()
             clean_response = response.replace(line, "").strip()
 
-    bot.send_message(message.chat.id, clean_response[:4000])
+    # إرسال التقرير النصي الكامل (مقسم إذا كان طويلاً)
+    for i in range(0, len(clean_response), 4000):
+        bot.send_message(message.chat.id, clean_response[i:i+4000])
 
+    # 1. توليد وإرسال الصورة
+    img_file = f"deliverable_{user_id}.jpg"
     try:
         encoded = urllib.parse.quote(img_prompt)
         img_domain = "image." + "pollinations.ai"
         img_url = f"https://{img_domain}/prompt/{encoded}?width=1024&height=1024&nologo=true"
-        img_bytes = requests.get(img_url, timeout=20).content
-        with open("deliverable.jpg", "wb") as f:
+        img_bytes = requests.get(img_url, timeout=25).content
+        with open(img_file, "wb") as f:
             f.write(img_bytes)
-        with open("deliverable.jpg", "rb") as photo:
+        with open(img_file, "rb") as photo:
             cap_img = "🎨 *التصميم البصري من الوكيل Nova / Visual Deliverable*"
             bot.send_photo(message.chat.id, photo, caption=cap_img, parse_mode="Markdown")
     except Exception as e:
         print("Image error:", e)
+    finally:
+        if os.path.exists(img_file):
+            os.remove(img_file)
 
+    # 2. توليد وإرسال ملف PDF الرسمي المضمون 100%
+    pdf_file = f"Nova_Atlas_Report_{user_id}.pdf"
     try:
-        pdf_title = "Nova & Atlas AI - التقرير الرسمي للمشروع" if is_arabic else "Nova & Atlas AI - Official Deliverable"
-        create_pdf(pdf_title, clean_response, "deliverable.pdf")
-        with open("deliverable.pdf", "rb") as doc:
-            cap_doc = "📄 *وثيقة المشروع الرسمية (PDF) / Official Project Document*"
-            bot.send_document(message.chat.id, doc, caption=cap_doc, parse_mode="Markdown")
+        pdf_title = "وكالة Nova & Atlas - التقرير الرسمي للمشروع" if is_arabic else "Nova & Atlas AI - Official Deliverable"
+        create_pdf(pdf_title, clean_response, pdf_file)
+        if os.path.exists(pdf_file) and os.path.getsize(pdf_file) > 1000:
+            with open(pdf_file, "rb") as doc:
+                cap_doc = "📄 *وثيقة المشروع الرسمية (PDF) / Official Project Document*"
+                bot.send_document(message.chat.id, doc, caption=cap_doc, parse_mode="Markdown")
     except Exception as e:
-        print("PDF error:", e)
+        print("PDF generation/send error:", e)
+        if ADMIN_ID != 0:
+            try:
+                bot.send_message(ADMIN_ID, f"⚠️ تنبيه تقني في PDF للعميل {user_id}: {e}")
+            except Exception:
+                pass
+    finally:
+        if os.path.exists(pdf_file):
+            os.remove(pdf_file)
 
+    # 3. توليد وإرسال الرسالة الصوتية
+    voice_file = f"atlas_voice_{user_id}.mp3"
     try:
         voice_summary = (
-            "أهلاً بك، معك أطلس المدير التنفيذي. لقد أتم فريق الذكاء الاصطناعي إعداد مشروعك بالكامل، يمكنك تحميل الملف والتصميم أعلاه."
+            "أهلاً بك، معك أطلس المدير التنفيذي. لقد أتم فريق الذكاء الاصطناعي إعداد مشروعك بالكامل، يمكنك تحميل ملف البي دي إف والتصميم أعلاه."
             if is_arabic else
-            "Hello! Atlas here. Our AI council has completed your custom deliverable. Check your document and visual assets above."
+            "Hello! Atlas here. Our AI council has completed your custom deliverable. Check your PDF document and visual assets above."
         )
-        asyncio.run(generate_voice(voice_summary, is_arabic, "atlas_voice.mp3"))
-        with open("atlas_voice.mp3", "rb") as audio:
+        asyncio.run(generate_voice(voice_summary, is_arabic, voice_file))
+        with open(voice_file, "rb") as audio:
             cap_aud = "🎙️ *ملخص صوتي من المدير التنفيذي Atlas / Executive Voice Brief*"
             bot.send_voice(message.chat.id, audio, caption=cap_aud, parse_mode="Markdown")
     except Exception as e:
         print("Voice error:", e)
+    finally:
+        if os.path.exists(voice_file):
+            os.remove(voice_file)
 
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
