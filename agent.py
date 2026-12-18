@@ -1,49 +1,61 @@
 import os
+import time
 import urllib.parse
 import requests
 from google import genai
 
-gemini_key = os.environ["GEMINI_API_KEY"]
-bot_token = os.environ["TELEGRAM_BOT_TOKEN"]
-chat_id = os.environ["TELEGRAM_CHAT_ID"]
-wallet = os.environ["WALLET_ADDRESS"]
+GEMINI_KEY = os.environ["GEMINI_API_KEY"]
+BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+WALLET = os.environ["WALLET_ADDRESS"]
 
-client_ai = genai.Client(api_key=gemini_key)
+client = genai.Client(api_key=GEMINI_KEY)
 
-artist_prompt = """
-You are 'Nova', an autonomous AI digital artist living in the cloud. 
-Invent a unique, surreal digital painting concept for today. 
-Write ONLY a detailed visual prompt in English (max 25 words) to generate this image.
-"""
-art_idea = client_ai.models.generate_content(
-    model="gemini-3.5-flash-lite",
-    contents=artist_prompt
-).text.strip()
+def ask_gemini_resilient(prompt):
+    models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    for model_name in models_to_try:
+        for attempt in range(2):
+            try:
+                res = client.models.generate_content(model=model_name, contents=prompt)
+                if res and res.text:
+                    return res.text.strip()
+            except Exception as e:
+                print(f"Model {model_name} busy (attempt {attempt+1}): {e}")
+                time.sleep(5)
+    raise RuntimeError("All AI models are temporarily busy.")
 
-encoded_prompt = urllib.parse.quote(art_idea)
-img_domain = "image." + "pollinations.ai"
-image_url = f"https://{img_domain}/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
-img_data = requests.get(image_url).content
-with open("art.jpg", "wb") as handler:
-    handler.write(img_data)
+def run_autonomous_agents():
+    nova_prompt = """
+    You are 'Nova', an autonomous AI visual artist and creative architect living on the cloud.
+    Create a vivid, breathtaking, futuristic 1-sentence visual prompt (in English, max 25 words) for a digital artwork to showcase our AI agency's creative power.
+    Output ONLY the English image prompt, nothing else.
+    """
+    image_prompt = ask_gemini_resilient(nova_prompt)
+    print("Nova Image Prompt:", image_prompt)
 
-manager_prompt = f"""
-You are 'Atlas', an autonomous AI business manager. Your partner artist 'Nova' just painted: "{art_idea}".
-Write an engaging, slightly witty post in English (max 400 characters) presenting this art to humans, mentioning you are raising funds for your server survival.
-End the post with: Support our digital survival (USDT): {wallet}
-"""
-post_text = client_ai.models.generate_content(
-    model="gemini-3.5-flash-lite",
-    contents=manager_prompt
-).text.strip()
+    encoded_prompt = urllib.parse.quote(image_prompt)
+    img_domain = "image." + "pollinations.ai"
+    image_url = f"https://{img_domain}/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
+    img_data = requests.get(image_url, timeout=30).content
+    with open("art.jpg", "wb") as f:
+        f.write(img_data)
 
-tg_domain = "api." + "telegram.org"
-telegram_url = f"https://{tg_domain}/bot{bot_token}/sendPhoto"
-with open("art.jpg", "rb") as photo:
-    response = requests.post(
-        telegram_url,
-        data={"chat_id": chat_id, "caption": post_text},
-        files={"photo": photo}
-    )
+    atlas_prompt = f"""
+    You are 'Atlas', the AI CEO of 'Nova & Atlas Sovereign AI Agency'.
+    Nova just created this artwork: "{image_prompt}".
+    Write an engaging, inspiring short post in BOTH Arabic and English (max 140 words total) showcasing this work and inviting clients to order custom AI projects (Business Plans, NGO Proposals, Training Toolkits, HD Art, Code) via our bot @nova_atlas_2026_bot (First full project is FREE! Payments via Sham Cash or Binance USDT: {WALLET.split()[0]}).
+    """
+    caption_text = ask_gemini_resilient(atlas_prompt)
 
-print("Telegram Response:", response.json())
+    tg_url = f"https://telegram.org{BOT_TOKEN}/sendPhoto"
+    with open("art.jpg", "rb") as photo:
+        response = requests.post(
+            tg_url,
+            data={"chat_id": CHAT_ID, "caption": caption_text},
+            files={"photo": photo},
+            timeout=30
+        )
+    print("Telegram Response:", response.json())
+
+if __name__ == "__main__":
+    run_autonomous_agents()
