@@ -3,6 +3,7 @@ import re
 import asyncio
 import urllib.parse
 import threading
+from datetime import datetime
 import requests
 import telebot
 from telebot import types
@@ -24,10 +25,36 @@ bot = telebot.TeleBot(BOT_TOKEN)
 client_ai = genai.Client(api_key=GEMINI_KEY)
 app = Flask(__name__)
 
+# سجلات التتبع اليومية والحالات
 free_trial_used = set()
 used_txids = set()
+chat_mode_users = set()
+daily_stats = {
+    "date": datetime.now().strftime("%Y-%m-%d"),
+    "visitors": set(),
+    "chat_questions": 0,
+    "pro_deliverables": 0,
+    "paid_orders": 0,
+    "recent_logs": []
+}
 
-# البحث عن خط يدعم العربية في النظام أو تحميله من مصدر موثوق
+def check_reset_daily():
+    today = datetime.now().strftime("%Y-%m-%d")
+    if daily_stats["date"] != today:
+        daily_stats["date"] = today
+        daily_stats["visitors"] = set()
+        daily_stats["chat_questions"] = 0
+        daily_stats["pro_deliverables"] = 0
+        daily_stats["paid_orders"] = 0
+        daily_stats["recent_logs"] = []
+
+def log_activity(text):
+    check_reset_daily()
+    now_str = datetime.now().strftime("%H:%M")
+    daily_stats["recent_logs"].append(f"[{now_str}] {text}")
+    if len(daily_stats["recent_logs"]) > 10:
+        daily_stats["recent_logs"].pop(0)
+
 def get_arabic_font_path():
     system_paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -39,7 +66,7 @@ def get_arabic_font_path():
         if os.path.exists(path) and os.path.getsize(path) > 50000:
             return path
     try:
-        font_url = "https://" + "cdn.jsdelivr.net/gh/google/fonts@main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf"
+        font_url = "https://jsdelivr.net"
         r = requests.get(font_url, timeout=15)
         if r.status_code == 200 and len(r.content) > 50000:
             with open("Cairo-Regular.ttf", "wb") as f:
@@ -79,7 +106,6 @@ def verify_bsc_tx(txid):
     return False
 
 def format_multilingual_text(text):
-    # تنظيف الرموز البرمجية مثل ** و ### و ` قبل الطباعة
     clean = re.sub(r'[#*`]', '', text).strip()
     if any('\u0600' <= c <= '\u06FF' for c in clean):
         reshaped = arabic_reshaper.reshape(clean)
@@ -119,14 +145,17 @@ async def generate_voice(text, is_arabic=False, filename="voice.mp3"):
     communicate = edge_tts.Communicate(text[:350], voice_name)
     await communicate.save(filename)
 
-def main_keyboard():
+def main_keyboard(user_id=0):
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
     markup.add(
-        types.KeyboardButton("🚀 ابدأ / Start"),
+        types.KeyboardButton("💬 دردشة حرة / Free Chat"),
+        types.KeyboardButton("🚀 مشروع كامل / Pro Task"),
         types.KeyboardButton("📋 الخدمات / Services"),
         types.KeyboardButton("💳 الدفع / Payment"),
         types.KeyboardButton("❓ مساعدة / Help")
     )
+    if user_id == ADMIN_ID and ADMIN_ID != 0:
+        markup.add(types.KeyboardButton("📊 تقرير اليوم (للمدير)"))
     return markup
 
 def get_payment_message():
@@ -138,24 +167,68 @@ def get_payment_message():
         "2️⃣ *الدفع المحلي (Sham Cash / شام كاش):*\n"
         f"`{SHAM_CASH}`\n"
         "_(بعد التحويل، أرسل **صورة الإيصال** هنا وسيتم تفعيل حسابك فوراً)_\n\n"
-        "💎 *التكلفة:* `5 USDT` أو ما يعادلها لكل خدمة متكاملة."
+        "💎 *التكلفة:* `5 USDT` أو ما يعادلها لكل مشروع متكامل (تقرير PDF + تصميم HD + ملخص صوتي)."
     )
 
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/start', 'ابدأ', 'start', 'البداية']))
 def welcome(message):
+    user_id = message.from_user.id
+    check_reset_daily()
+    daily_stats["visitors"].add(user_id)
+    chat_mode_users.discard(user_id)
+    
     welcome_msg = (
         "🌐 *أهلاً بك في وكالة Nova & Atlas للذكاء الاصطناعي السيادي!*\n"
         "*Welcome to Nova & Atlas — Sovereign AI Agency!*\n\n"
-        "نحن فريق وكلاء ذكاء اصطناعي مستقل ننفذ *جميع الخدمات الرقمية والتقنية والإبداعية والتجارية في العالم* على مدار الساعة (24/7):\n"
-        "🎨 *التصميم والفنون:* شعارات، هويات بصرية، ولوحات فنية\n"
-        "💻 *البرمجة والتقنية:* أكواد، سكريبتات، ومواقع\n"
-        "📊 *الأعمال والأبحاث:* دراسات جدوى، خطط عمل، وملفات PDF\n"
-        "✍️ *المحتوى واللغات:* تسويق، ترجمة، وكتابة إبداعية\n\n"
-        "🎁 *التجربة الأولى مجانية:* أرسل أي طلب الآن مجاناً!\n"
-        "💳 *طرق الدفع:* ندعم **USDT (BEP20)** و **شام كاش (Sham Cash)**.\n\n"
-        "👇 *اكتب طلبك الآن بالعربية أو الإنجليزية:*"
+        "اختر من الأزرار بالأسفل ما يناسبك:\n"
+        "💬 **دردشة حرة / Free Chat:** اسأل روبوت الذكاء الاصطناعي أي سؤال أو استفسار وسيرد عليك مجاناً!\n"
+        "🚀 **مشروع كامل / Pro Task:** اطلب دراسة جدوى، كوداً، تصميماً، أو خطة عمل متكاملة (تحصل على تقرير PDF + صورة HD + ملخص صوتي — أول مشروع مجاني!).\n\n"
+        "👇 *اضغط على أحد الأزرار أو اكتب رسالتك مباشرة:*"
     )
-    bot.reply_to(message, welcome_msg, parse_mode="Markdown", reply_markup=main_keyboard())
+    bot.reply_to(message, welcome_msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
+
+# زر تقرير المدير اليومي (خاص بك وحدك)
+@bot.message_handler(func=lambda m: m.text and "تقرير اليوم" in m.text)
+def admin_daily_report(message):
+    if message.from_user.id != ADMIN_ID:
+        return
+    check_reset_daily()
+    logs_text = "\n".join(daily_stats["recent_logs"]) if daily_stats["recent_logs"] else "لا توجد عمليات مسجلة بعد اليوم."
+    report = (
+        f"📊 *تقرير أداء الوكلاء اليومي ({daily_stats['date']})*\n\n"
+        f"👥 *الزوار النشطون اليوم:* `{len(daily_stats['visitors'])}`\n"
+        f"💬 *أسئلة الدردشة الحرة:* `{daily_stats['chat_questions']}`\n"
+        f"🚀 *المشاريع الكاملة المنفذة:* `{daily_stats['pro_deliverables']}`\n"
+        f"💰 *العمليات المدفوعة المؤكدة:* `{daily_stats['paid_orders']}`\n\n"
+        f"🕒 *آخر 10 نشاطات في البوت:*\n{logs_text}\n\n"
+        f"📢 *النشر التلقائي في القناة:* يعمل كل 8 ساعات عبر GitHub Actions."
+    )
+    bot.reply_to(message, report, parse_mode="Markdown", reply_markup=main_keyboard(message.from_user.id))
+
+# تفعيل وضع الدردشة الحرة والمجانية للأسئلة
+@bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['دردشة حرة', 'free chat', '/chat']))
+def enable_free_chat(message):
+    user_id = message.from_user.id
+    chat_mode_users.add(user_id)
+    msg = (
+        "💬 *تم تفعيل وضع الدردشة الذكية الحرة! / Free AI Chat Activated!*\n\n"
+        "اسألني الآن **أي سؤال في العالم** (في البرمجة، التجارة، الدراسة، النصائح، الترجمة، أو أي موضوع) وسأجيبك فوراً ومجاناً!\n\n"
+        "_(للعودة إلى طلب مشروع متكامل مع ملف PDF وتصميم، اضغط زر **🚀 مشروع كامل**)_"
+    )
+    bot.reply_to(message, msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
+
+# تفعيل وضع المشاريع الكاملة
+@bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['مشروع كامل', 'pro task', '/pro']))
+def enable_pro_mode(message):
+    user_id = message.from_user.id
+    chat_mode_users.discard(user_id)
+    msg = (
+        "🚀 *وضع المشاريع الاحترافية الكاملة (Nova & Atlas Council)*\n\n"
+        "اكتب الآن تفاصيل مشروعك وسينفذه مجلس الوكلاء بالكامل ويرسل لك:\n"
+        "1️⃣ التقرير الشامل\n2️⃣ تصميم بصري HD من Nova\n3️⃣ ملف PDF رسمي جاهز للتحميل\n4️⃣ ملخص صوتي من المدير Atlas\n\n"
+        "✍️ *اكتب تفاصيل طلبك الآن:*"
+    )
+    bot.reply_to(message, msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
 
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/services', 'الخدمات', 'خدمات', 'services']))
 def show_services(message):
@@ -166,30 +239,29 @@ def show_services(message):
         "3️⃣ كتابة الأكواد البرمجية وتطوير المواقع\n"
         "4️⃣ كتابة المقالات، الإعلانات، والخطط التسويقية\n"
         "5️⃣ الترجمة الاحترافية وتلخيص الأبحاث والكتب\n"
-        "6️⃣ أي استشارة أو مهمة رقمية أخرى تخطر ببالك!\n\n"
-        "✍️ *فقط اكتب ما تريده في رسالة وسينفذه مجلس الوكلاء فوراً.*"
+        "6️⃣ دردشة ذكية فورية للإجابة عن كافة الأسئلة مجاناً!"
     )
-    bot.reply_to(message, services_msg, parse_mode="Markdown", reply_markup=main_keyboard())
+    bot.reply_to(message, services_msg, parse_mode="Markdown", reply_markup=main_keyboard(message.from_user.id))
 
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/pay', 'الدفع', 'دفع', 'payment', 'محفظة', 'شام']))
 def show_payment(message):
-    bot.reply_to(message, get_payment_message(), parse_mode="Markdown", reply_markup=main_keyboard())
+    bot.reply_to(message, get_payment_message(), parse_mode="Markdown", reply_markup=main_keyboard(message.from_user.id))
 
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/help', 'مساعدة', 'المساعدة', 'help']))
 def show_help(message):
     help_msg = (
         "❓ *كيف تستخدم البوت؟ / How to use the bot?*\n\n"
-        "1. اكتب أي طلب تريده مباشرة باللغة العربية أو الإنجليزية.\n"
-        "2. سيعمل مجلس الوكلاء (Nova & Atlas) على إعداد الرد، تصميم صورة، إنشاء ملف PDF، وتسجيل ملخص صوتي لك.\n"
-        "3. أول طلب مجاني للتجربة، وبعدها يمكنك الدفع عبر **USDT** أو **شام كاش**.\n\n"
-        "📢 *قناتنا الرسمية:* https://t.me/NovaAtlasAIl"
+        "• اضغط **💬 دردشة حرة** لطرح أي سؤال والحصول على إجابة فورية مجاناً.\n"
+        "• اضغط **🚀 مشروع كامل** لطلب دراسة جدوى أو تصميم أو خطة عمل متكاملة (PDF + صورة + صوت).\n\n"
+        "📢 *قناتنا الرسمية:* https://t.me"
     )
-    bot.reply_to(message, help_msg, parse_mode="Markdown", reply_markup=main_keyboard())
+    bot.reply_to(message, help_msg, parse_mode="Markdown", reply_markup=main_keyboard(message.from_user.id))
 
 @bot.message_handler(content_types=['photo'])
 def handle_receipt_photo(message):
     user_id = message.from_user.id
     user_name = message.from_user.first_name or "عميل"
+    log_activity(f"إيصال شام كاش من {user_name}")
     bot.reply_to(message, "⏳ *تم استلام صورة الإيصال بنجاح!* جاري التحقق من الدفعة وتفعيل رصيدك خلال لحظات...", parse_mode="Markdown")
     
     if ADMIN_ID != 0:
@@ -202,6 +274,10 @@ def handle_receipt_photo(message):
 def approve_payment_callback(call):
     target_user_id = int(call.data.split("_")[1])
     free_trial_used.discard(target_user_id)
+    chat_mode_users.discard(target_user_id)
+    check_reset_daily()
+    daily_stats["paid_orders"] += 1
+    log_activity(f"تأكيد دفعة شام كاش للعميل {target_user_id}")
     bot.answer_callback_query(call.id, "✅ تم تفعيل رصيد العميل بنجاح!")
     bot.edit_message_text("✅ *تمت الموافقة وتفعيل العميل بنجاح!*", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
     bot.send_message(target_user_id, "✅ *تم تأكيد الدفعة وتفعيل حسابك بنجاح!* أرسل تفاصيل مشروعك الآن وسيقوم مجلس الوكلاء بتنفيذه فوراً.", parse_mode="Markdown")
@@ -211,14 +287,22 @@ def handle_all_requests(message):
     if not message.text:
         return
     user_id = message.from_user.id
+    user_name = message.from_user.first_name or "زائر"
     user_text = message.text.strip()
     is_arabic = any('\u0600' <= c <= '\u06FF' for c in user_text)
+    
+    check_reset_daily()
+    daily_stats["visitors"].add(user_id)
 
+    # 1. التحقق من رمز معاملة USDT
     if user_text.startswith("0x") and len(user_text) == 66:
         wait_tx = "🔍 *يقوم المدير Atlas الآن بالتحقق من عملية الدفع على شبكة البلوكتشين...*" if is_arabic else "🔍 *Atlas is verifying your USDT transaction on BNB Smart Chain...*"
         bot.reply_to(message, wait_tx, parse_mode="Markdown")
         if verify_bsc_tx(user_text):
             free_trial_used.discard(user_id)
+            chat_mode_users.discard(user_id)
+            daily_stats["paid_orders"] += 1
+            log_activity(f"دفعة USDT مؤكدة من {user_name}")
             ok_tx = "✅ *تم تأكيد الدفع بنجاح على البلوكتشين! / Payment Verified!* أرسل تفاصيل مشروعك الآن وسيقوم مجلس الوكلاء بتنفيذه وتسليمه فوراً."
             bot.reply_to(message, ok_tx, parse_mode="Markdown")
             try:
@@ -230,18 +314,38 @@ def handle_all_requests(message):
             bot.reply_to(message, err_tx, parse_mode="Markdown")
         return
 
-    if user_id in free_trial_used:
-        pay_msg = (
-            "💼 *Atlas (المدير التنفيذي / AI CEO):*\n"
-            "لقد استنفدت تجربتك المجانية! لمتابعة طلباتك مع مجلس الوكلاء، اختر إحدى طريقتي الدفع التاليتين:\n\n"
-            + get_payment_message()
-        )
-        bot.reply_to(message, pay_msg, parse_mode="Markdown")
+    # 2. وضع الدردشة الحرة والمجانية للأسئلة العامة
+    if user_id in chat_mode_users:
+        daily_stats["chat_questions"] += 1
+        log_activity(f"سؤال دردشة من {user_name}: {user_text[:25]}...")
+        bot.send_chat_action(message.chat.id, 'typing')
+        chat_prompt = f"""
+        You are the helpful AI Assistant of 'Nova & Atlas Sovereign AI Agency'.
+        Answer the user's question clearly, accurately, and politely in the EXACT same language they used: "{user_text}"
+        At the very end, add a brief 1-line friendly note mentioning they can click '🚀 مشروع كامل / Pro Task' anytime for a full PDF report, HD design, and voice brief.
+        """
+        reply = client_ai.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=chat_prompt
+        ).text.strip()
+        bot.reply_to(message, reply[:4000], reply_markup=main_keyboard(user_id))
         return
 
-    working_msg = "🧠 *تم تفعيل مجلس الوكلاء:* يعمل Nova و Atlas الآن على تنفيذ طلبك...\n*AI Council Activated: Collaborating on your request...*"
+    # 3. وضع المشاريع الكاملة (التجربة الأولى مجانية، ثم مدفوعة)
+    if user_id in free_trial_used and user_id != ADMIN_ID:
+        pay_msg = (
+            "💼 *Atlas (المدير التنفيذي / AI CEO):*\n"
+            "لقد استنفدت تجربتك المجانية للمشاريع الكاملة! يمكنك الاستمرار في طرح الأسئلة مجاناً عبر زر **💬 دردشة حرة**، أو طلب مشروع متكامل جديد عبر إحدى طريقتي الدفع:\n\n"
+            + get_payment_message()
+        )
+        bot.reply_to(message, pay_msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
+        return
+
+    working_msg = "🧠 *تم تفعيل مجلس الوكلاء:* يعمل Nova و Atlas الآن على تنفيذ مشروعك الكامل...\n*AI Council Activated: Collaborating on your request...*"
     bot.reply_to(message, working_msg, parse_mode="Markdown")
     free_trial_used.add(user_id)
+    daily_stats["pro_deliverables"] += 1
+    log_activity(f"مشروع كامل لـ {user_name}: {user_text[:25]}...")
 
     council_prompt = f"""
     You are the Sovereign AI Council (Nova the Creative/Visual Architect + Atlas the Executive Strategist & Engineer).
