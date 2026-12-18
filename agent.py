@@ -12,17 +12,18 @@ WALLET = os.environ["WALLET_ADDRESS"]
 client = genai.Client(api_key=GEMINI_KEY)
 
 def ask_gemini_resilient(prompt):
-    models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
-    for model_name in models_to_try:
-        for attempt in range(2):
-            try:
-                res = client.models.generate_content(model=model_name, contents=prompt)
-                if res and res.text:
-                    return res.text.strip()
-            except Exception as e:
-                print(f"Model {model_name} busy (attempt {attempt+1}): {e}")
-                time.sleep(5)
-    raise RuntimeError("All AI models are temporarily busy.")
+    for attempt in range(5):
+        try:
+            res = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt
+            )
+            if res and res.text:
+                return res.text.strip()
+        except Exception as e:
+            print(f"Attempt {attempt+1} busy: {e}")
+            time.sleep(10)
+    raise RuntimeError("Gemini temporarily busy after 5 retries.")
 
 def run_autonomous_agents():
     nova_prompt = """
@@ -47,7 +48,7 @@ def run_autonomous_agents():
     """
     caption_text = ask_gemini_resilient(atlas_prompt)
 
-    tg_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+    tg_url = "https://" + f"api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     with open("art.jpg", "rb") as photo:
         response = requests.post(
             tg_url,
