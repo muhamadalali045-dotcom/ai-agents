@@ -47,7 +47,7 @@ def run_autonomous_agents():
     """
     caption_text = ask_gemini_resilient(atlas_prompt)
 
-    tg_url = f"https://telegram.org{BOT_TOKEN}/sendPhoto"
+    tg_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     with open("art.jpg", "rb") as photo:
         response = requests.post(
             tg_url,
