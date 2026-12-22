@@ -39,18 +39,21 @@ def ask_gemini_resilient(prompt):
     raise RuntimeError("Gemini temporarily busy.")
 
 def scan_web_for_leads():
+    base_r = "https://www." + "reddit.com"
     rss_feeds = [
-        "https://" + "reddit.com",
-        "https://" + "reddit.com"
+        base_r + "forhire/new/.rss",
+        base_r + "freelance_forhire/new/.rss"
     ]
     found_leads = []
     headers = {"User-Agent": "Mozilla/5.0 (compatible; NovaAtlasRadar/1.0)"}
+    atom_uri = "http://www." + "w3.org/2005/Atom"
+    ns = {"atom": atom_uri}
+    
     for feed_url in rss_feeds:
         try:
             r = requests.get(feed_url, headers=headers, timeout=15)
             if r.status_code == 200:
                 root = ET.fromstring(r.content)
-                ns = {"atom": "http://w3.org"}
                 for entry in root.findall("atom:entry", ns)[:10]:
                     title_el = entry.find("atom:title", ns)
                     link_el = entry.find("atom:link", ns)
@@ -150,9 +153,10 @@ def run_full_autonomous_system():
     tg_caption = ask_gemini_resilient(
         f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (120 كلمة كحد أقصى) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot (الدفع عبر شام كاش أو Binance USDT)."
     )
+    tg_base = "https://" + f"api.telegram.org/bot{BOT_TOKEN}/"
     with open("art.jpg", "rb") as photo:
         requests.post(
-            "https://" + f"api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
+            tg_base + "sendPhoto",
             data={"chat_id": CHAT_ID, "caption": tg_caption},
             files={"photo": photo},
             timeout=30
@@ -172,7 +176,7 @@ def run_full_autonomous_system():
             f"```\n{proposal_draft[:1500]}\n```"
         )
         requests.post(
-            "https://" + f"api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+            tg_base + "sendMessage",
             data={"chat_id": ADMIN_ID, "text": lead_alert, "parse_mode": "Markdown"},
             timeout=20
         )
