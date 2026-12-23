@@ -9,6 +9,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.application import MIMEApplication
 import requests
+from bs4 import BeautifulSoup
 import arabic_reshaper
 from bidi.algorithm import get_display
 from fpdf import FPDF
@@ -104,10 +105,30 @@ def extract_emails(text):
         ignored.append(SENDER_EMAIL.lower())
     return [e for e in set(emails) if not any(bad in e.lower() for bad in ignored)]
 
+def inspect_client_domain(email_addr):
+    """يفحص موقع شركة العميل المستخرج من نطاق بريده الإلكتروني ليقدم له تدقيقاً حقيقياً لموقعه"""
+    try:
+        domain = email_addr.split("@")[-1].lower()
+        free_providers = ["gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "icloud.com", "proton.me", "protonmail.com"]
+        if domain in free_providers:
+            return ""
+        url = "https://" + domain
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 NovaAtlasAuditor/2.0"}, timeout=10)
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "html.parser")
+            title = soup.title.string.strip() if soup.title and soup.title.string else domain
+            meta = soup.find("meta", attrs={"name": "description"})
+            desc = meta["content"].strip() if meta and meta.get("content") else "Missing Meta Description"
+            snippet = " ".join(soup.get_text(" ", strip=True).split()[:120])
+            return f"Live Website Audit for {url} (Title: {title} | Meta: {desc} | Content: {snippet})"
+    except Exception:
+        pass
+    return ""
+
 def hunt_all_web_leads():
     discovered = []
     seen_emails = set()
-    headers = {"User-Agent": "Mozilla/5.0 NovaAtlasCrawler/7.0"}
+    headers = {"User-Agent": "Mozilla/5.0 NovaAtlasCrawler/8.0"}
 
     # 1. Hacker News Algolia API
     try:
@@ -213,7 +234,6 @@ def run_autonomous_empire():
     tg_host = "api.telegram" + ".org"
     tg_base = "https://" + tg_host + f"/bot{BOT_TOKEN}/"
 
-    # 1. تحديث الموقع والقناة مرة كل 6 ساعات (الساعات 0، 6، 12، 18 UTC)
     if current_hour % 6 == 0:
         ar_topic, en_topic = random.choice(SEO_TOPICS)
         image_prompt = ask_gemini_resilient(
@@ -238,7 +258,6 @@ def run_autonomous_empire():
         with open("art.jpg", "rb") as photo:
             requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
 
-    # 2. صيد العملاء كل ساعة وإرسال عروض بعينات PDF جاهزة تلقائياً (2 عميل كل ساعة = 48 عميل يومياً)
     leads = hunt_all_web_leads()
     print(f"Total unique email leads scanned this hour: {len(leads)}")
     
@@ -246,24 +265,28 @@ def run_autonomous_empire():
         selected_leads = random.sample(leads, min(2, len(leads)))
         bot_host = "t." + "me"
         bot_link = "https://" + bot_host + "/nova_atlas_2026_bot"
-        summary_lines = [f"⏱️ تقرير الصيد الساعي الآلي (تم رصد {len(leads)} فرصة على الإنترنت):\n"]
+        summary_lines = [f"⏱️ تقرير الصيد الساعي + مدقق المواقع (تم رصد {len(leads)} فرصة):\n"]
 
         for idx, (l_title, l_desc, l_email, l_url) in enumerate(selected_leads, 1):
+            site_audit = inspect_client_domain(l_email)
+            audit_note = " (مدعوم بتدقيق حي لموقع العميل)" if site_audit else ""
+
             sample_work = ask_gemini_resilient(
                 f"You are Nova & Atlas Sovereign AI Agency. A potential client posted this request: '{l_title} - {l_desc[:300]}'. "
-                f"Create an impressive initial executive plan / sample deliverable (around 250 words, clean text without emojis) in English."
+                f"{site_audit} "
+                f"Create an impressive initial executive plan & website/growth audit deliverable (around 280 words, clean text without emojis) in English."
             )
             pdf_path = f"Nova_Atlas_Sample_{idx}.pdf"
-            build_sample_pdf(f"Initial Sample: {l_title[:45]}", sample_work, pdf_path)
+            build_sample_pdf(f"Custom Audit & Plan: {l_title[:40]}", sample_work, pdf_path)
 
             pitch_email = ask_gemini_resilient(
                 f"Write a concise, persuasive outreach email in English from 'Nova & Atlas Sovereign AI Agency'. "
-                f"Tell the client we saw their project/hiring post ('{l_title}'), prepared a custom initial plan/sample (attached as PDF), and invite them to get full deliverables anytime in 20 seconds via our AI Agency bot: {bot_link} (First full project is FREE! Payments via Binance USDT)."
+                f"Tell the client we saw their project ('{l_title}'), analyzed their needs{' and website' if site_audit else ''}, prepared a custom initial plan/audit (attached as PDF), and invite them to get full deliverables (PDF + PowerPoint + Web Apps) anytime in 20 seconds via our AI Agency bot: {bot_link} (First full project is FREE! Payments via Binance USDT)."
             )
 
-            subj = f"Ready AI Deliverable Sample for: {l_title[:45]}"
+            subj = f"Free Custom Audit & AI Plan for: {l_title[:45]}"
             ok, err_detail = send_autonomous_email(l_email, subj, pitch_email, pdf_path)
-            status_icon = f"✅ أُرسلت العينة للإيميل: {l_email}" if ok else f"⚠️ فشل الإرسال إلى {l_email}: {err_detail}"
+            status_icon = f"✅ أُرسلت العينة{audit_note} إلى: {l_email}" if ok else f"⚠️ فشل الإرسال إلى {l_email}: {err_detail}"
             summary_lines.append(f"{idx}) {l_title[:50]}\n   {status_icon}")
 
         report_msg = "\n\n".join(summary_lines)
