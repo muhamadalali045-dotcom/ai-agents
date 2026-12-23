@@ -4,13 +4,11 @@ import time
 import random
 import smtplib
 import urllib.parse
-import xml.etree.ElementTree as ET
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.application import MIMEApplication
 import requests
-from duckduckgo_search import DDGS
 import arabic_reshaper
 from bidi.algorithm import get_display
 from fpdf import FPDF
@@ -25,17 +23,6 @@ SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "").strip()
 SENDER_PASSWORD = os.environ.get("SENDER_PASSWORD", "").strip()
 
 client = genai.Client(api_key=GEMINI_KEY)
-
-SEARCH_QUERIES = [
-    'مطلوب دراسة جدوى gmail.com',
-    'مطلوب تصميم شعار gmail.com',
-    'مطلوب مقترح مشروع gmail.com',
-    'مطلوب مبرمج مواقع gmail.com',
-    'hiring freelance designer gmail.com',
-    'hiring python developer gmail.com',
-    'looking for business plan writer gmail.com',
-    'hiring content writer gmail.com'
-]
 
 SEO_TOPICS = [
     ("كيف تكتب مقترح مشروع احترافي للمنظمات (Project Proposal & LogFrame) في 20 ثانية", "NGO Project Proposal Guide"),
@@ -108,64 +95,59 @@ def build_sample_pdf(title, content, filename="Nova_Atlas_Sample.pdf"):
 
 def extract_emails(text):
     emails = re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', text)
-    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org', 'remotive.com', 'remoteok.com', 'duckduckgo.com']
+    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org', 'remotive.com', 'arbeitnow.com', 'noreply', 'no-reply']
     if SENDER_EMAIL:
         ignored.append(SENDER_EMAIL.lower())
     return [e for e in set(emails) if not any(bad in e.lower() for bad in ignored)]
 
+# محرك صيد العملاء عبر واجهات API الرسمية المفتوحة (Hacker News + Remotive + Arbeitnow)
 def hunt_all_web_leads():
     discovered = []
     seen_emails = set()
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NovaAtlasCrawler/3.0"}
+    headers = {"User-Agent": "Mozilla/5.0 NovaAtlasCrawler/4.0"}
 
-    for query in random.sample(SEARCH_QUERIES, 3):
-        try:
-            with DDGS() as ddgs:
-                results = list(ddgs.text(query, max_results=10))
-                for r in results:
-                    body = f"{r.get('title', '')} {r.get('body', '')}"
-                    for em in extract_emails(body):
-                        if em not in seen_emails:
-                            seen_emails.add(em)
-                            discovered.append((r.get('title', 'Web Opportunity'), body, em, r.get('href', '')))
-        except Exception as e:
-            print("Web Search error:", e)
-
+    # 1. Hacker News Algolia API (أحدث طلبات التوظيف والمشاريع الناشئة مع إيميلات المؤسسين)
     try:
-        remotive_api = "https://" + "remotive.com"
-        res = requests.get(remotive_api, headers=headers, timeout=15).json()
+        hn_queries = ["hiring freelancer", "looking for developer", "startup hiring", "feasibility OR proposal OR design"]
+        q = urllib.parse.quote(random.choice(hn_queries))
+        hn_url = "https://" + f"algolia.com{q}&tags=comment&hitsPerPage=30"
+        res = requests.get(hn_url, headers=headers, timeout=15).json()
+        for hit in res.get("hits", []):
+            comment_text = hit.get("comment_text", "") or ""
+            clean_txt = re.sub(r'<[^>]+>', ' ', comment_text)
+            for em in extract_emails(clean_txt):
+                if em not in seen_emails:
+                    seen_emails.add(em)
+                    title = clean_txt[:70].strip() or "Startup / Tech Project"
+                    discovered.append((title, clean_txt[:500], em, "Hacker News Hiring"))
+    except Exception as e:
+        print("HN API error:", e)
+
+    # 2. Remotive Remote Jobs API
+    try:
+        rem_url = "https://" + "remotive.com"
+        res = requests.get(rem_url, headers=headers, timeout=15).json()
         for job in res.get("jobs", []):
-            desc = job.get("description", "")
+            desc = re.sub(r'<[^>]+>', ' ', job.get("description", ""))
             for em in extract_emails(desc):
                 if em not in seen_emails:
                     seen_emails.add(em)
-                    discovered.append((job.get("title", "Remote Project"), desc[:600], em, job.get("url", "")))
+                    discovered.append((job.get("title", "Remote Project"), desc[:500], em, job.get("url", "")))
     except Exception as e:
         print("Remotive API error:", e)
 
-    base_r = "https://www." + "reddit.com"
-    atom_uri = "http://www." + "w3.org/2005/Atom"
-    ns = {"atom": atom_uri}
-    for sub in ["forhire/new/.rss", "freelance_forhire/new/.rss", "Jobs4Bitcoins/new/.rss"]:
-        try:
-            r = requests.get(base_r + sub, headers=headers, timeout=15)
-            if r.status_code == 200:
-                root = ET.fromstring(r.content)
-                for entry in root.findall("atom:entry", ns)[:12]:
-                    t_el = entry.find("atom:title", ns)
-                    c_el = entry.find("atom:content", ns)
-                    l_el = entry.find("atom:link", ns)
-                    title = t_el.text if t_el is not None else ""
-                    content = c_el.text if c_el is not None else ""
-                    link = l_el.attrib.get("href", "") if l_el is not None else ""
-                    if "[hiring]" in title.lower():
-                        emails = extract_emails(f"{title} {content}")
-                        em = emails[0] if emails else ""
-                        if em and em not in seen_emails:
-                            seen_emails.add(em)
-                            discovered.append((title, content[:600], em, link))
-        except Exception as e:
-            print("Reddit RSS error:", e)
+    # 3. Arbeitnow Global Job Board API
+    try:
+        arb_url = "https://" + "arbeitnow.com"
+        res = requests.get(arb_url, headers=headers, timeout=15).json()
+        for job in res.get("data", [])[:30]:
+            desc = re.sub(r'<[^>]+>', ' ', job.get("description", ""))
+            for em in extract_emails(desc):
+                if em not in seen_emails:
+                    seen_emails.add(em)
+                    discovered.append((job.get("title", "Global Project"), desc[:500], em, job.get("url", "")))
+    except Exception as e:
+        print("Arbeitnow API error:", e)
 
     return discovered
 
@@ -237,39 +219,39 @@ def run_autonomous_empire():
     article_html = "".join(f"<p>{p.strip()}</p>" for p in article_text.splitlines() if p.strip())
     update_seo_website(ar_topic, en_topic, article_html, image_url)
 
-    tg_base = "https://api." + f"telegram.org/bot{BOT_TOKEN}/"
+    tg_base = "https://" + f"api.telegram.org/bot{BOT_TOKEN}/"
     tg_caption = ask_gemini_resilient(
         f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (110 كلمة) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot."
     )
     with open("art.jpg", "rb") as photo:
         requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
 
+    # صيد العملاء من واجهات API المفتوحة وإرسال 3 عروض بعينات PDF جاهزة
     leads = hunt_all_web_leads()
     print(f"Total unique email leads scanned: {len(leads)}")
     
     if leads:
         selected_leads = random.sample(leads, min(3, len(leads)))
         bot_link = "https://" + "t.me/nova_atlas_2026_bot"
-        summary_lines = [f"🌐 تقرير صيد العملاء الآلي (تم اكتشاف {len(leads)} عميل محتمل على الإنترنت):\n"]
+        summary_lines = [f"🌐 تقرير صيد العملاء الآلي (تم اكتشاف {len(leads)} عميل محتمل بإيميل حقيقي):\n"]
 
         for idx, (l_title, l_desc, l_email, l_url) in enumerate(selected_leads, 1):
-            is_ar = any('\u0600' <= c <= '\u06FF' for c in f"{l_title} {l_desc}")
             sample_work = ask_gemini_resilient(
                 f"You are Nova & Atlas Sovereign AI Agency. A potential client posted this request: '{l_title} - {l_desc[:300]}'. "
-                f"Create an impressive initial executive plan / sample deliverable (around 250 words, clean text without emojis) in the SAME language as the client's post."
+                f"Create an impressive initial executive plan / sample deliverable (around 250 words, clean text without emojis) in English."
             )
             pdf_path = f"Nova_Atlas_Sample_{idx}.pdf"
             build_sample_pdf(f"Initial Sample: {l_title[:45]}", sample_work, pdf_path)
 
             pitch_email = ask_gemini_resilient(
-                f"Write a concise, persuasive outreach email in the SAME language as '{l_title}' from 'Nova & Atlas Sovereign AI Agency'. "
-                f"Tell the client we saw their request ('{l_title}'), prepared a custom initial sample (attached as PDF), and invite them to get the full deliverable or order anytime in 20 seconds via our AI Agency bot: {bot_link} (First full project is FREE! Payments via Binance USDT or Sham Cash)."
+                f"Write a concise, persuasive outreach email in English from 'Nova & Atlas Sovereign AI Agency'. "
+                f"Tell the client we saw their project/hiring post ('{l_title}'), prepared a custom initial plan/sample (attached as PDF), and invite them to get full deliverables anytime in 20 seconds via our AI Agency bot: {bot_link} (First full project is FREE! Payments via Binance USDT)."
             )
 
-            subj = f"عينة جاهزة لمشروعك: {l_title[:45]}" if is_ar else f"Ready Sample for Your Project: {l_title[:45]}"
+            subj = f"Ready AI Deliverable Sample for: {l_title[:45]}"
             ok, err_detail = send_autonomous_email(l_email, subj, pitch_email, pdf_path)
             status_icon = f"✅ أُرسلت العينة للإيميل: {l_email}" if ok else f"⚠️ فشل الإرسال إلى {l_email}: {err_detail}"
-            summary_lines.append(f"{idx}) {l_title[:55]}\n   {status_icon}")
+            summary_lines.append(f"{idx}) {l_title[:50]}\n   {status_icon}")
 
         report_msg = "\n\n".join(summary_lines)
     else:
