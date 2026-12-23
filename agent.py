@@ -33,7 +33,8 @@ SEARCH_QUERIES = [
     '"مطلوب كتابة محتوى" "@gmail.com"',
     '"hiring" "feasibility study" "@gmail.com"',
     '"hiring" "logo design" "@gmail.com"',
-    '"hiring" "python developer" "@gmail.com"'
+    '"hiring" "python developer" "@gmail.com"',
+    '"looking for freelancer" "@gmail.com"'
 ]
 
 SEO_TOPICS = [
@@ -94,28 +95,30 @@ def build_sample_pdf(title, content, filename="Nova_Atlas_Sample.pdf"):
 
 def extract_emails(text):
     emails = re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', text)
-    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org']
+    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org', 'remotive.com']
     return [e for e in set(emails) if not any(bad in e.lower() for bad in ignored)]
 
 def hunt_all_web_leads():
     discovered = []
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; NovaAtlasCrawler/2.0)"}
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NovaAtlasCrawler/2.0"}
 
-    query = random.choice(SEARCH_QUERIES)
-    try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=8))
-            for r in results:
-                body = f"{r.get('title', '')} {r.get('body', '')}"
-                emails = extract_emails(body)
-                if emails:
-                    discovered.append((r.get('title', 'Web Opportunity'), body, emails[0], r.get('href', '')))
-    except Exception as e:
-        print("Web Search error:", e)
+    # 1. البحث الشامل في الإنترنت المفتوح عبر DuckDuckGo (تجربة استعلامين)
+    for query in random.sample(SEARCH_QUERIES, 2):
+        try:
+            with DDGS() as ddgs:
+                results = list(ddgs.text(query, max_results=8))
+                for r in results:
+                    body = f"{r.get('title', '')} {r.get('body', '')}"
+                    emails = extract_emails(body)
+                    if emails:
+                        discovered.append((r.get('title', 'Web Opportunity'), body, emails[0], r.get('href', '')))
+        except Exception as e:
+            print("Web Search error:", e)
 
+    # 2. البحث في بوابة الوظائف العالمية Remotive API
     try:
-        remotive_url = "https://" + "remotive.com"
-        res = requests.get(remotive_url, headers=headers, timeout=15).json()
+        remotive_api = "https://" + "remotive.com"
+        res = requests.get(remotive_api, headers=headers, timeout=15).json()
         for job in res.get("jobs", []):
             desc = job.get("description", "")
             emails = extract_emails(desc)
@@ -124,6 +127,7 @@ def hunt_all_web_leads():
     except Exception as e:
         print("Remotive API error:", e)
 
+    # 3. البحث في منتديات العمل الحر Reddit RSS
     base_r = "https://www." + "reddit.com"
     atom_uri = "http://www." + "w3.org/2005/Atom"
     ns = {"atom": atom_uri}
@@ -150,7 +154,7 @@ def hunt_all_web_leads():
 
 def send_autonomous_email(to_email, subject, body_text, pdf_path):
     if not SENDER_EMAIL or not SENDER_PASSWORD or not to_email:
-        return False
+        return False, "بيانات البريد المرسل غير مكتملة في Secrets"
     try:
         msg = MIMEMultipart()
         msg['From'] = f"Nova & Atlas AI Agency <{SENDER_EMAIL}>"
@@ -164,14 +168,15 @@ def send_autonomous_email(to_email, subject, body_text, pdf_path):
             part['Content-Disposition'] = f'attachment; filename="{os.path.basename(pdf_path)}"'
             msg.attach(part)
 
-        server = smtplib.SMTP_SSL('gmail.com', 465, timeout=20)
+        smtp_host = "smtp." + "gmail.com"
+        server = smtplib.SMTP_SSL(smtp_host, 465, timeout=20)
         server.login(SENDER_EMAIL, SENDER_PASSWORD)
         server.send_message(msg)
         server.quit()
-        return True
+        return True, "تم الإرسال بنجاح"
     except Exception as e:
         print("SMTP Send Error:", e)
-        return False
+        return False, str(e)
 
 def update_seo_website(ar_title, en_title, article_html, image_url):
     now_date = datetime.now().strftime("%Y-%m-%d %H:%M UTC")
@@ -198,6 +203,7 @@ def update_seo_website(ar_title, en_title, article_html, image_url):
             return
 
 def run_autonomous_empire():
+    # 1. تحديث الموقع والقناة بالمحتوى الذاتي
     ar_topic, en_topic = random.choice(SEO_TOPICS)
     image_prompt = ask_gemini_resilient(
         f"Create a 20-word English prompt for a sleek futuristic digital artwork representing '{en_topic}', glowing gold and royal blue, ultra detailed."
@@ -222,6 +228,7 @@ def run_autonomous_empire():
     with open("art.jpg", "rb") as photo:
         requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
 
+    # 2. صيد العملاء من كافة مواقع الإنترنت وتنفيذ عينة وإرسالها تلقائياً
     leads = hunt_all_web_leads()
     print(f"Total web leads scanned: {len(leads)}")
     
@@ -246,20 +253,24 @@ def run_autonomous_empire():
         )
 
         sent_status = "لم يُرسل (لا يوجد إيميل مباشر في هذا الإعلان)"
-        if l_email and SENDER_EMAIL and SENDER_PASSWORD:
+        if l_email:
             subj = f"عينة جاهزة لمشروعك: {l_title[:45]}" if is_ar else f"Ready Sample for Your Project: {l_title[:45]}"
-            ok = send_autonomous_email(l_email, subj, pitch_email, pdf_path)
-            sent_status = f"✅ تم تنفيذ العينة وإرسال الإيميل تلقائياً إلى `{l_email}` بنجاح!" if ok else f"⚠️ تعذر الإرسال إلى `{l_email}`"
+            ok, err_detail = send_autonomous_email(l_email, subj, pitch_email, pdf_path)
+            sent_status = f"✅ تم تنفيذ العينة وإرسال الإيميل تلقائياً إلى `{l_email}` بنجاح!" if ok else f"⚠️ تعذر الإرسال إلى `{l_email}` ({err_detail})"
 
-        if ADMIN_ID:
-            report_msg = (
-                f"🌐 *تقرير صيد العملاء الآلي (من أصل {len(leads)} فرصة على الإنترنت):*\n\n"
-                f"📌 *الفرصة:* `{l_title[:100]}`\n"
-                f"📧 *البريد المستخرج:* `{l_email or 'غير متوفر'}`\n"
-                f"🚀 *حالة التنفيذ التلقائي:* {sent_status}\n"
-                f"🔗 *المصدر:* {l_url}"
-            )
-            requests.post(tg_base + "sendMessage", data={"chat_id": ADMIN_ID, "text": report_msg, "parse_mode": "Markdown"}, timeout=20)
+        report_msg = (
+            f"🌐 *تقرير صيد العملاء الآلي (من أصل {len(leads)} فرصة على الإنترنت):*\n\n"
+            f"📌 *الفرصة:* `{l_title[:100]}`\n"
+            f"📧 *البريد المستخرج:* `{l_email or 'غير متوفر'}`\n"
+            f"🚀 *حالة التنفيذ التلقائي:* {sent_status}\n"
+            f"🔗 *المصدر:* {l_url}"
+        )
+    else:
+        report_msg = "📡 *تقرير رادار الفرص:* تم تحديث الموقع والقناة بنجاح، ولم يتم العثور على إعلانات ببريد إلكتروني في هذه الدورة (سيعيد المحاولة تلقائياً في الدورة القادمة)."
+
+    if ADMIN_ID:
+        res_tg = requests.post(tg_base + "sendMessage", data={"chat_id": ADMIN_ID, "text": report_msg, "parse_mode": "Markdown"}, timeout=20)
+        print("Admin report sent status:", res_tg.status_code, res_tg.text)
 
 if __name__ == "__main__":
     run_autonomous_empire()
