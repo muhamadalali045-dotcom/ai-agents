@@ -380,25 +380,33 @@ def create_pdf(title, content, filename):
         pdf.multi_cell(pdf.epw, 7, content.encode('latin-1', 'ignore').decode('latin-1'), wrapmode="CHAR")
     pdf.output(filename)
 
+from pptx.enum.text import PP_ALIGN
+
+def clean_for_ppt(text):
+    return re.sub(r'[#*`]', '', text).strip()
+
 def build_ppt_always(deck_title: str, full_content: str, filename: str):
-    """ينشئ ملف عرض تقديمي PowerPoint (.pptx) منسقاً تلقائياً لكل مشروع (يدعم العربية والإنجليزية)"""
+    """ينشئ ملف عرض تقديمي PowerPoint (.pptx) منسقاً بالعربية والإنجليزية بدون عكس الحروف"""
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
+    is_ar = any('\u0600' <= c <= '\u06FF' for c in full_content)
 
+    # شريحة الغلاف
     title_slide = prs.slides.add_slide(prs.slide_layouts[0])
     title_slide.background.fill.solid()
     title_slide.background.fill.fore_color.rgb = RGBColor(10, 14, 23)
     
-    shaped_main_title = sanitize_and_shape(deck_title)[:80] or "Nova & Atlas AI Presentation"
-    title_slide.shapes.title.text = shaped_main_title
+    main_title = clean_for_ppt(deck_title)[:80] or "Nova & Atlas AI Presentation"
+    title_slide.shapes.title.text = main_title
     title_slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor(212, 175, 55)
-    title_slide.shapes.title.text_frame.paragraphs[0].font.size = Pt(34)
+    title_slide.shapes.title.text_frame.paragraphs[0].font.size = Pt(32)
     if len(title_slide.placeholders) > 1:
         title_slide.placeholders[1].text = "Nova & Atlas Sovereign AI Agency"
         title_slide.placeholders[1].text_frame.paragraphs[0].font.color.rgb = RGBColor(200, 210, 225)
 
-    lines = [sanitize_and_shape(l) for l in full_content.splitlines() if sanitize_and_shape(l)]
+    # شرائح المحتوى
+    lines = [clean_for_ppt(l) for l in full_content.splitlines() if clean_for_ppt(l)]
     chunks = [lines[i:i+4] for i in range(0, min(len(lines), 32), 4)]
 
     for idx, chunk in enumerate(chunks, 1):
@@ -406,9 +414,11 @@ def build_ppt_always(deck_title: str, full_content: str, filename: str):
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = RGBColor(17, 24, 39)
 
-        slide.shapes.title.text = f"Slide {idx} | {shaped_main_title[:35]}"
-        slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor(212, 175, 55)
-        slide.shapes.title.text_frame.paragraphs[0].font.size = Pt(24)
+        slide.shapes.title.text = f"{main_title[:35]} ({idx})"
+        p_title = slide.shapes.title.text_frame.paragraphs[0]
+        p_title.font.color.rgb = RGBColor(212, 175, 55)
+        p_title.font.size = Pt(22)
+        p_title.alignment = PP_ALIGN.RIGHT if is_ar else PP_ALIGN.LEFT
 
         tf = slide.placeholders[1].text_frame
         tf.word_wrap = True
@@ -416,8 +426,10 @@ def build_ppt_always(deck_title: str, full_content: str, filename: str):
         for p in tf.paragraphs:
             p.font.color.rgb = RGBColor(241, 245, 249)
             p.font.size = Pt(18)
+            p.alignment = PP_ALIGN.RIGHT if is_ar else PP_ALIGN.LEFT
 
     prs.save(filename)
+
 
 async def generate_voice(text, is_arabic=False, filename="voice.mp3"):
     voice_name = "ar-SA-HamedNeural" if is_arabic else "en-US-AndrewNeural"
