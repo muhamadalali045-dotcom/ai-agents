@@ -22,7 +22,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install google-genai requests fpdf2 arabic-reshaper python-bidi
+          pip install google-genai requests fpdf2 arabic-reshaper python-bidi python-pptx beautifulsoup4
 
       - name: Run Autonomous Radar & Web Agent
         env:
