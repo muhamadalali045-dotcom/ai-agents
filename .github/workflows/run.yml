@@ -22,7 +22,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install google-genai requests fpdf2 arabic-reshaper python-bidi
+          pip install google-genai requests fpdf2 arabic-reshaper python-bidi duckduckgo-search
 
       - name: Run Autonomous Radar & Web Agent
         env:
@@ -31,6 +31,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           WALLET_ADDRESS: ${{ secrets.WALLET_ADDRESS }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
         run: python agent.py
 
       - name: Publish Generated Website Updates
