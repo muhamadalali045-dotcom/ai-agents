@@ -20,7 +20,7 @@ GEMINI_KEY = os.environ["GEMINI_API_KEY"]
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 WALLET = os.environ["WALLET_ADDRESS"]
-ADMIN_ID = os.environ.get("ADMIN_ID", "1530958554").strip()
+ADMIN_ID = os.environ.get("ADMIN_ID", "").strip() or "1530958554"
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "").strip()
 SENDER_PASSWORD = os.environ.get("SENDER_PASSWORD", "").strip()
 
@@ -102,7 +102,6 @@ def hunt_all_web_leads():
     discovered = []
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NovaAtlasCrawler/2.0"}
 
-    # 1. البحث الشامل في الإنترنت المفتوح عبر DuckDuckGo (تجربة استعلامين)
     for query in random.sample(SEARCH_QUERIES, 2):
         try:
             with DDGS() as ddgs:
@@ -115,7 +114,6 @@ def hunt_all_web_leads():
         except Exception as e:
             print("Web Search error:", e)
 
-    # 2. البحث في بوابة الوظائف العالمية Remotive API
     try:
         remotive_api = "https://" + "remotive.com"
         res = requests.get(remotive_api, headers=headers, timeout=15).json()
@@ -127,7 +125,6 @@ def hunt_all_web_leads():
     except Exception as e:
         print("Remotive API error:", e)
 
-    # 3. البحث في منتديات العمل الحر Reddit RSS
     base_r = "https://www." + "reddit.com"
     atom_uri = "http://www." + "w3.org/2005/Atom"
     ns = {"atom": atom_uri}
@@ -203,7 +200,6 @@ def update_seo_website(ar_title, en_title, article_html, image_url):
             return
 
 def run_autonomous_empire():
-    # 1. تحديث الموقع والقناة بالمحتوى الذاتي
     ar_topic, en_topic = random.choice(SEO_TOPICS)
     image_prompt = ask_gemini_resilient(
         f"Create a 20-word English prompt for a sleek futuristic digital artwork representing '{en_topic}', glowing gold and royal blue, ultra detailed."
@@ -228,7 +224,6 @@ def run_autonomous_empire():
     with open("art.jpg", "rb") as photo:
         requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
 
-    # 2. صيد العملاء من كافة مواقع الإنترنت وتنفيذ عينة وإرسالها تلقائياً
     leads = hunt_all_web_leads()
     print(f"Total web leads scanned: {len(leads)}")
     
@@ -256,21 +251,20 @@ def run_autonomous_empire():
         if l_email:
             subj = f"عينة جاهزة لمشروعك: {l_title[:45]}" if is_ar else f"Ready Sample for Your Project: {l_title[:45]}"
             ok, err_detail = send_autonomous_email(l_email, subj, pitch_email, pdf_path)
-            sent_status = f"✅ تم تنفيذ العينة وإرسال الإيميل تلقائياً إلى `{l_email}` بنجاح!" if ok else f"⚠️ تعذر الإرسال إلى `{l_email}` ({err_detail})"
+            sent_status = f"✅ تم تنفيذ العينة وإرسال الإيميل تلقائياً إلى {l_email} بنجاح!" if ok else f"⚠️ تعذر الإرسال إلى {l_email} ({err_detail})"
 
         report_msg = (
-            f"🌐 *تقرير صيد العملاء الآلي (من أصل {len(leads)} فرصة على الإنترنت):*\n\n"
-            f"📌 *الفرصة:* `{l_title[:100]}`\n"
-            f"📧 *البريد المستخرج:* `{l_email or 'غير متوفر'}`\n"
-            f"🚀 *حالة التنفيذ التلقائي:* {sent_status}\n"
-            f"🔗 *المصدر:* {l_url}"
+            f"🌐 تقرير صيد العملاء الآلي (من أصل {len(leads)} فرصة على الإنترنت):\n\n"
+            f"📌 الفرصة: {l_title[:100]}\n"
+            f"📧 البريد المستخرج: {l_email or 'غير متوفر'}\n"
+            f"🚀 حالة التنفيذ التلقائي: {sent_status}\n"
+            f"🔗 المصدر: {l_url}"
         )
     else:
-        report_msg = "📡 *تقرير رادار الفرص:* تم تحديث الموقع والقناة بنجاح، ولم يتم العثور على إعلانات ببريد إلكتروني في هذه الدورة (سيعيد المحاولة تلقائياً في الدورة القادمة)."
+        report_msg = "📡 تقرير رادار الفرص: تم تحديث الموقع والقناة بنجاح، ولم يتم العثور على إعلانات ببريد إلكتروني في هذه الدورة (سيعيد المحاولة تلقائياً في الدورة القادمة)."
 
-    if ADMIN_ID:
-        res_tg = requests.post(tg_base + "sendMessage", data={"chat_id": ADMIN_ID, "text": report_msg, "parse_mode": "Markdown"}, timeout=20)
-        print("Admin report sent status:", res_tg.status_code, res_tg.text)
+    res_tg = requests.post(tg_base + "sendMessage", data={"chat_id": ADMIN_ID, "text": report_msg}, timeout=20)
+    print("Admin report sent status:", res_tg.status_code, res_tg.text)
 
 if __name__ == "__main__":
     run_autonomous_empire()
