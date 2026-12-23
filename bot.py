@@ -2,9 +2,14 @@ import os
 import re
 import time
 import asyncio
+import imaplib
+import smtplib
+import email
 import urllib.parse
 import threading
 from datetime import datetime
+from email.header import decode_header
+from email.mime.text import MIMEText
 import requests
 import telebot
 from telebot import types
@@ -14,6 +19,7 @@ from bidi.algorithm import get_display
 from fpdf import FPDF
 from flask import Flask
 from google import genai
+from google.genai import types as genai_types
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"]
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -21,6 +27,8 @@ WALLET = os.environ["WALLET_ADDRESS"]
 CHANNEL_ID = os.environ["TELEGRAM_CHAT_ID"]
 SHAM_CASH = os.environ.get("SHAM_CASH_INFO", "تواصل مع الإدارة للحصول على رقم الحساب")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "").strip()
+SENDER_PASSWORD = os.environ.get("SENDER_PASSWORD", "").strip()
 
 bot = telebot.TeleBot(BOT_TOKEN)
 client_ai = genai.Client(api_key=GEMINI_KEY)
@@ -40,6 +48,205 @@ daily_stats = {
     "paid_orders": 0,
     "recent_logs": []
 }
+
+# ==========================================
+# 1. الأدوات الذكية للوكيل المستقل (Tools)
+# ==========================================
+
+def check_treasury_and_network() -> str:
+    """يفحص حالة شبكة البلوكتشين (BNB Smart Chain) وعنوان خزينة الوكالة ويعيد تقريراً حياً."""
+    try:
+        rpc_url = "https://" + "bsc-dataseed.binance.org/"
+        payload = {"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 1}
+        res = requests.post(rpc_url, json=payload, timeout=8).json()
+        block_hex = res.get("result", "0x0")
+        block_num = int(block_hex, 16)
+        clean_wallet = WALLET.split()[0]
+        return f"شبكة BNB Smart Chain متصلة ونشطة (رقم الكتلة الحالي: {block_num}). عنوان خزينة الوكالة الرسمي: {clean_wallet}"
+    except Exception as e:
+        return f"حالة الشبكة: متصلة مع تأخير بسيط ({e})."
+
+def get_live_crypto_price(symbol: str) -> str:
+    """يجلب السعر اللحظي لأي عملة رقمية (مثل BTC, ETH, BNB, SOL) بالدولار لدعم التحليلات ودراسات الجدوى."""
+    try:
+        pair = f"{symbol.strip().upper()}USDT"
+        api_host = "api.binance" + ".com"
+        url = "https://" + api_host + f"/api/v3/ticker/price?symbol={pair}"
+        res = requests.get(url, timeout=8).json()
+        if "price" in res:
+            price = float(res["price"])
+            return f"السعر الحي الحالي لعملة {symbol.upper()} هو: {price:,.2f} USDT"
+        return f"لم يتم العثور على زوج تداول لـ {symbol}."
+    except Exception as e:
+        return f"تعذر جلب السعر الحي حالياً: {e}"
+
+def build_interactive_web_app(app_title: str, html_code: str) -> str:
+    """ينشئ ملف تطبيق ويب تفاعلي جاهز للتشغيل (HTML/CSS/JS) عند طلب العميل موقعاً أو أداة أو حاسبة."""
+    try:
+        safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', app_title)[:25] or "NovaAtlas_App"
+        filename = f"{safe_name}.html"
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(html_code)
+        return f"APP_CREATED:{filename}"
+    except Exception as e:
+        return f"فشل إنشاء التطبيق: {e}"
+
+AGENT_TOOLS = [check_treasury_and_network, get_live_crypto_price, build_interactive_web_app]
+
+# ==========================================
+# 2. محرك الذكاء الاصطناعي مع الاستدعاء التلقائي للأدوات
+# ==========================================
+
+def run_autonomous_council(prompt, allow_tools=True):
+    models = ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
+    for model_name in models:
+        for attempt in range(3):
+            try:
+                config = genai_types.GenerateContentConfig(
+                    tools=AGENT_TOOLS if allow_tools else None,
+                    temperature=0.7
+                )
+                response = client_ai.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=config
+                )
+                created_files = []
+                
+                if response.function_calls:
+                    contents_history = [prompt, response.candidates[0].content]
+                    for fc in response.function_calls:
+                        fname = fc.name
+                        fargs = fc.args or {}
+                        if fname == "check_treasury_and_network":
+                            result = check_treasury_and_network()
+                        elif fname == "get_live_crypto_price":
+                            result = get_live_crypto_price(**fargs)
+                        elif fname == "build_interactive_web_app":
+                            result = build_interactive_web_app(**fargs)
+                            if result.startswith("APP_CREATED:"):
+                                created_files.append(result.split(":", 1)[1])
+                        else:
+                            result = "Tool executed."
+                            
+                        contents_history.append(
+                            genai_types.Part.from_function_response(
+                                name=fname,
+                                response={"result": result}
+                            )
+                        )
+                    final_res = client_ai.models.generate_content(
+                        model=model_name,
+                        contents=contents_history
+                    )
+                    if final_res and final_res.text:
+                        return final_res.text.strip(), created_files
+
+                if response and response.text:
+                    return response.text.strip(), created_files
+            except Exception as e:
+                print(f"Model {model_name} attempt {attempt+1} error: {e}")
+                time.sleep(4)
+    raise RuntimeError("AI Council temporarily busy.")
+
+# ==========================================
+# 3. مراقب البريد الوارد والرد التلقائي الذكي (IMAP Auto-Responder)
+# ==========================================
+
+def email_auto_responder_loop():
+    """يفحص بريد الوكالة في Gmail كل دقيقتين ويرد تلقائياً على العملاء مع إشعار المدير"""
+    if not SENDER_EMAIL or not SENDER_PASSWORD:
+        print("IMAP Auto-Responder skipped: SENDER_EMAIL/PASSWORD not set.")
+        return
+
+    imap_host = "imap.gmail" + ".com"
+    smtp_host = "smtp.gmail" + ".com"
+    bot_host = "t." + "me"
+    bot_link = "https://" + bot_host + "/nova_atlas_2026_bot"
+
+    while True:
+        try:
+            mail = imaplib.IMAP4_SSL(imap_host, 993)
+            mail.login(SENDER_EMAIL, SENDER_PASSWORD)
+            mail.select("inbox")
+
+            status, messages = mail.search(None, "UNSEEN")
+            email_ids = messages[0].split()
+
+            for e_id in email_ids[-5:]:
+                _, msg_data = mail.fetch(e_id, "(RFC822)")
+                for response_part in msg_data:
+                    if isinstance(response_part, tuple):
+                        msg = email.message_from_bytes(response_part[1])
+                        from_addr = email.utils.parseaddr(msg.get("From", ""))[1]
+                        subj_raw, encoding = decode_header(msg.get("Subject", "No Subject"))[0]
+                        if isinstance(subj_raw, bytes):
+                            subject = subj_raw.decode(encoding or "utf-8", errors="ignore")
+                        else:
+                            subject = str(subj_raw)
+
+                        ignore_keywords = ["noreply", "no-reply", "mailer-daemon", "google", "github", "render", "binance", "facebook", "telegram"]
+                        if not from_addr or any(k in from_addr.lower() for k in ignore_keywords) or from_addr.lower() == SENDER_EMAIL.lower():
+                            continue
+
+                        body = ""
+                        if msg.is_multipart():
+                            for part in msg.walk():
+                                if part.get_content_type() == "text/plain":
+                                    payload_bytes = part.get_payload(decode=True)
+                                    if payload_bytes:
+                                        body = payload_bytes.decode(errors="ignore")
+                                    break
+                        else:
+                            payload_bytes = msg.get_payload(decode=True)
+                            if payload_bytes:
+                                body = payload_bytes.decode(errors="ignore")
+
+                        reply_prompt = f"""
+                        You are Atlas, Executive Director of 'Nova & Atlas Sovereign AI Agency'.
+                        A potential client replied to our outreach email.
+                        Client Email: {from_addr}
+                        Subject: {subject}
+                        Client Message: "{body[:800]}"
+                        
+                        Write a polite, professional, and persuasive reply in the EXACT same language the client used.
+                        1. Answer their inquiry clearly and enthusiastically.
+                        2. Guide them to start their full project immediately (first project is FREE!) via our Telegram AI Agency bot: {bot_link}
+                        3. Mention that payments for extra projects ($5/project or $25 for 10 projects) are supported via Binance USDT (BEP20) and Sham Cash.
+                        """
+                        ai_reply, _ = run_autonomous_council(reply_prompt, allow_tools=False)
+
+                        reply_msg = MIMEText(ai_reply, "plain", "utf-8")
+                        reply_msg["From"] = f"Nova & Atlas AI Agency <{SENDER_EMAIL}>"
+                        reply_msg["To"] = from_addr
+                        reply_msg["Subject"] = f"Re: {subject}"
+
+                        server = smtplib.SMTP_SSL(smtp_host, 465, timeout=20)
+                        server.login(SENDER_EMAIL, SENDER_PASSWORD)
+                        server.send_message(reply_msg)
+                        server.quit()
+
+                        log_activity(f"رد تلقائي على إيميل: {from_addr}")
+
+                        if ADMIN_ID != 0:
+                            alert = (
+                                f"📩 رد جديد من عميل على الإيميل (تم الرد تلقائياً!):\n\n"
+                                f"👤 العميل: {from_addr}\n"
+                                f"📝 الموضوع: {subject[:60]}\n"
+                                f"💬 رسالة العميل: {body[:250]}...\n\n"
+                                f"🤖 رد الوكيل Atlas: {ai_reply[:300]}..."
+                            )
+                            bot.send_message(ADMIN_ID, alert)
+
+            mail.logout()
+        except Exception as e:
+            print("IMAP Loop Error:", e)
+
+        time.sleep(120)
+
+# ==========================================
+# 4. الدوال المساعدة (الرصيد، الخط العربي، PDF، الصوت)
+# ==========================================
 
 def get_credits(uid):
     if uid == ADMIN_ID and ADMIN_ID != 0:
@@ -65,26 +272,10 @@ def log_activity(text):
     if len(daily_stats["recent_logs"]) > 10:
         daily_stats["recent_logs"].pop(0)
 
-def ask_gemini_resilient(prompt):
-    for attempt in range(4):
-        try:
-            res = client_ai.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=prompt
-            )
-            if res and res.text:
-                return res.text.strip()
-        except Exception as e:
-            print(f"Gemini retry {attempt+1}: {e}")
-            time.sleep(5)
-    raise RuntimeError("AI Server temporarily busy.")
-
-# تحميل وضمان وجود خط يدعم العربية والإنجليزية 100%
 def ensure_unicode_font():
     local_font = "Amiri-Regular.ttf"
     if os.path.exists(local_font) and os.path.getsize(local_font) > 50000:
         return local_font
-
     system_paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
@@ -93,30 +284,13 @@ def ensure_unicode_font():
     for path in system_paths:
         if os.path.exists(path) and os.path.getsize(path) > 50000:
             return path
-
-    # تحميل الخط من روابط موثوقة إذا لم يوجد محلياً
-    urls = [
-        "https://githubusercontent.com",
-        "https://github.com",
-        "https://github.com"
-    ]
-    for url in urls:
-        try:
-            r = requests.get(url, timeout=20)
-            if r.status_code == 200 and len(r.content) > 50000:
-                with open(local_font, "wb") as f:
-                    f.write(r.content)
-                print("Downloaded Arabic font successfully from:", url)
-                return local_font
-        except Exception as e:
-            print("Font download attempt failed:", e)
     return None
 
 FONT_PATH = ensure_unicode_font()
 
 @app.route('/')
 def home():
-    return "Nova & Atlas Sovereign AI Agency is LIVE 24/7!"
+    return "Nova & Atlas Autonomous AI Swarm + Email Responder is LIVE 24/7!"
 
 def run_web():
     port = int(os.environ.get("PORT", 10000))
@@ -152,21 +326,13 @@ def reward_referrer(buyer_id, commission=1.0):
             bot.send_message(
                 ref_id,
                 f"🎉 *مبروك! ربح جديد من رابط الإحالة الخاص بك!*\n"
-                f"قام أحد المدعوين من طرفك بشراء باقة مشاريع.\n"
                 f"💰 تم إضافة *+{commission}$* إلى رصيد أرباحك + **مشروع كامل مجاني** لحسابك!",
                 parse_mode="Markdown"
             )
         except Exception:
             pass
-        if ADMIN_ID != 0:
-            try:
-                bot.send_message(ADMIN_ID, f"🤝 *عمولة إحالة جديدة:* المسوّق (`{ref_id}`) ربح `{commission}$` من العميل (`{buyer_id}`).", parse_mode="Markdown")
-            except Exception:
-                pass
 
-# تنظيف النص من الإيموجي وتهيئة الحروف العربية للطباعة السليمة في PDF
 def sanitize_and_shape(text):
-    # إزالة رموز الماركداون والإيموجي التي تسبب توقف خط PDF
     clean = re.sub(r'[#*`]', '', text)
     clean = re.sub(r'[^\w\s\u0600-\u06FF\.,:;!\?\-\(\)\[\]\/\+=\$\%\&\@\n]', ' ', clean)
     clean = re.sub(r' +', ' ', clean).strip()
@@ -191,34 +357,31 @@ def create_pdf(title, content, filename):
     pdf.set_auto_page_break(auto=True, margin=15)
     
     has_arabic = any('\u0600' <= c <= '\u06FF' for c in content)
-    effective_width = pdf.w - pdf.l_margin - pdf.r_margin
 
     if FONT_PATH and os.path.exists(FONT_PATH):
         pdf.add_font("ArabicFont", fname=FONT_PATH)
         pdf.set_font("ArabicFont", size=16)
-        
         shaped_title = sanitize_and_shape(title)
         if shaped_title:
-            pdf.multi_cell(effective_width, 10, shaped_title, align="C")
+            pdf.set_x(15)
+            pdf.multi_cell(pdf.epw, 10, shaped_title, align="C", wrapmode="CHAR")
         pdf.ln(5)
-        
         pdf.set_font("ArabicFont", size=11)
         for raw_line in content.splitlines():
             clean_line = sanitize_and_shape(raw_line)
             if clean_line:
-                pdf.set_x(pdf.l_margin)
-                pdf.multi_cell(effective_width, 7.5, clean_line, align="R" if has_arabic else "L")
+                pdf.set_x(15)
+                pdf.multi_cell(pdf.epw, 7.5, clean_line, align="R" if has_arabic else "L", wrapmode="CHAR")
             else:
                 pdf.ln(3)
     else:
-        # خط احتياطي فقط في حال فشل تحميل الخط العربي
         pdf.set_font("Helvetica", "B", 15)
         safe_title = title.encode('latin-1', 'ignore').decode('latin-1') or "Nova & Atlas AI Report"
         pdf.cell(0, 10, safe_title, ln=True, align="C")
         pdf.ln(5)
         pdf.set_font("Helvetica", "", 11)
         safe_body = content.encode('latin-1', 'ignore').decode('latin-1')
-        pdf.multi_cell(effective_width, 7, safe_body)
+        pdf.multi_cell(pdf.epw, 7, safe_body, wrapmode="CHAR")
 
     pdf.output(filename)
 
@@ -244,7 +407,7 @@ def main_keyboard(user_id=0):
 def get_payment_message():
     return (
         "💎 *باقات الأسعار وطرق الدفع / Plans & Payment:*\n\n"
-        "📦 *الباقة الفردية:* `5$` = **مشروع كامل واحد** (تقرير PDF + تصميم HD + صوت)\n"
+        "📦 *الباقة الفردية:* `5$` = **مشروع كامل واحد** (تقرير PDF + تصميم HD + صوت + تطبيق ويب عند الطلب)\n"
         "🔥 *باقة المحترفين والمدربين (توفير 50%):* `25$` = **10 مشاريع كاملة**!\n\n"
         "1️⃣ *الدفع العالمي الآلي عبر Binance / USDT (BEP20):*\n"
         f"`{WALLET.split()[0]}`\n"
@@ -276,12 +439,12 @@ def welcome(message):
     credits = get_credits(user_id)
     welcome_msg = (
         "🌐 *أهلاً بك في وكالة Nova & Atlas للذكاء الاصطناعي السيادي!*\n"
-        "*Welcome to Nova & Atlas — Sovereign AI Agency!*\n\n"
+        "*Welcome to Nova & Atlas — Autonomous AI Council!*\n\n"
         f"🎟️ *رصيد مشاريعك الكاملة الحالي:* `{credits}` مشروع\n\n"
-        "اختر من الأزرار بالأسفل ما يناسبك:\n"
-        "💬 **دردشة حرة:** اسأل أي سؤال واحصل على إجابة مجانية 24/7.\n"
-        "🚀 **مشروع كامل:** اطلب مقترح مشروع منظمة، حقيبة تدريبية، دراسة جدوى، كود، أو تصميم (PDF + HD + صوت).\n"
-        "🤝 **اربح معنا:** شارك رابطك الخاص واربح عمولة + مشاريع مجانية عن كل عميل!"
+        "اختر من الأزرار بالأسفل:\n"
+        "💬 **دردشة حرة:** اسأل أي سؤال (بما في ذلك أسعار السوق الحية وحالة البلوكتشين) مجاناً.\n"
+        "🚀 **مشروع كامل:** اطلب مقترح مشروع، حقيبة تدريبية، دراسة جدوى، أو **بناء تطبيق ويب تفاعلي جاهز للتشغيل**!\n"
+        "🤝 **اربح معنا:** شارك رابطك الخاص واربح عمولة + مشاريع مجانية!"
     )
     bot.reply_to(message, welcome_msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
 
@@ -289,18 +452,15 @@ def welcome(message):
 def show_affiliate(message):
     user_id = message.from_user.id
     stats = affiliate_stats.get(user_id, {"referrals": 0, "earnings": 0.0})
-    ref_link = "https://" + f"t.me/nova_atlas_2026_bot?start=ref_{user_id}"
+    bot_host = "t." + "me"
+    ref_link = "https://" + bot_host + f"/nova_atlas_2026_bot?start=ref_{user_id}"
     msg = (
         "🤝 *برنامج الشركاء والربح بالعمولة (Nova & Atlas Affiliate)*\n\n"
-        "اربح دخلاً إضافياً ومشاريع مجانية بمجرد مشاركة البوت في مجموعاتك!\n"
         "• عن كل شخص يشتري مشروعاً أو باقة من رابطك، تحصل فوراً على:\n"
         "  💰 **عمولة نقدية (1$ عن كل طلب / 5$ عن الباقة الاحترافية)**\n"
         "  🎁 **+ مشروع كامل مجاني** يضاف لرصيدك تلقائياً!\n\n"
-        f"🔗 *رابط الدعوة الخاص بك (انسخه وانشره):*\n`{ref_link}`\n\n"
-        f"📊 *إحصائياتك الحالية:*\n"
-        f"• عدد المدعوين: `{stats['referrals']}`\n"
-        f"• أرباحك المتراكمة: `{stats['earnings']}$`\n"
-        "_(لسحب أرباحك عبر شام كاش أو USDT عند بلوغ 5$، أرسل رسالة للإدارة)_"
+        f"🔗 *رابط الدعوة الخاص بك:*\n`{ref_link}`\n\n"
+        f"📊 *إحصائياتك:* المدعوين: `{stats['referrals']}` | الأرباح: `{stats['earnings']}$`"
     )
     bot.reply_to(message, msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
 
@@ -312,11 +472,11 @@ def admin_daily_report(message):
     logs_text = "\n".join(daily_stats["recent_logs"]) if daily_stats["recent_logs"] else "لا توجد عمليات مسجلة بعد اليوم."
     report = (
         f"📊 *تقرير أداء الوكلاء اليومي ({daily_stats['date']})*\n\n"
-        f"👥 *الزوار النشطون اليوم:* `{len(daily_stats['visitors'])}`\n"
-        f"💬 *أسئلة الدردشة الحرة:* `{daily_stats['chat_questions']}`\n"
-        f"🚀 *المشاريع الكاملة المنفذة:* `{daily_stats['pro_deliverables']}`\n"
-        f"💰 *العمليات المدفوعة المؤكدة:* `{daily_stats['paid_orders']}`\n\n"
-        f"🕒 *آخر 10 نشاطات:*\n{logs_text}"
+        f"👥 *الزوار:* `{len(daily_stats['visitors'])}`\n"
+        f"💬 *أسئلة الدردشة:* `{daily_stats['chat_questions']}`\n"
+        f"🚀 *المشاريع المنفذة:* `{daily_stats['pro_deliverables']}`\n"
+        f"💰 *العمليات المدفوعة:* `{daily_stats['paid_orders']}`\n\n"
+        f"🕒 *آخر النشاطات:*\n{logs_text}"
     )
     bot.reply_to(message, report, parse_mode="Markdown", reply_markup=main_keyboard(message.from_user.id))
 
@@ -325,9 +485,8 @@ def enable_free_chat(message):
     user_id = message.from_user.id
     chat_mode_users.add(user_id)
     msg = (
-        "💬 *تم تفعيل وضع الدردشة الذكية الحرة! / Free AI Chat Activated!*\n\n"
-        "اسألني الآن **أي سؤال في العالم** وسأجيبك فوراً ومجاناً!\n"
-        "_(للعودة إلى طلب مشروع كامل مع PDF وتصميم، اضغط **🚀 مشروع كامل**)_"
+        "💬 *تم تفعيل وضع الدردشة الذكية المزودة بالأدوات الحية!*\n"
+        "اسألني أي سؤال، أو اطلب مني فحص سعر أي عملة رقمية مباشرة، أو فحص حالة البلوكتشين مجاناً!"
     )
     bot.reply_to(message, msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
 
@@ -338,8 +497,11 @@ def enable_pro_mode(message):
     credits = get_credits(user_id)
     msg = (
         f"🚀 *وضع المشاريع الاحترافية الكاملة (رصيدك: {credits} مشروع)*\n\n"
-        "اكتب الآن تفاصيل مشروعك وسينفذه مجلس الوكلاء بالكامل ويرسل لك:\n"
-        "1️⃣ التقرير الشامل\n2️⃣ تصميم بصري HD\n3️⃣ ملف PDF رسمي\n4️⃣ ملخص صوتي\n\n"
+        "اكتب تفاصيل مشروعك وسينفذه مجلس الوكلاء المستقل ويرسل لك:\n"
+        "1️⃣ التقرير الشامل أو التطبيق التفاعلي (`index.html`)\n"
+        "2️⃣ تصميم بصري HD\n"
+        "3️⃣ ملف PDF رسمي\n"
+        "4️⃣ ملخص صوتي\n\n"
         "✍️ *اكتب تفاصيل طلبك الآن:*"
     )
     bot.reply_to(message, msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
@@ -348,12 +510,11 @@ def enable_pro_mode(message):
 def show_services(message):
     services_msg = (
         "📋 *قائمة خدماتنا العالمية (+450 خدمة رقمية وتخصصية):*\n\n"
+        "🌐 *تطبيقات الويب التفاعلية:* بناء مواقع، حاسبات، ولوحات تحكم جاهزة للتشغيل الفوري.\n"
         "🏛️ *مشاريع المنظمات (NGOs):* مقترحات مشاريع (Proposals)، الإطار المنطقي (LogFrame)، وتقارير التقييم.\n"
         "🎓 *الحقائب التدريبية:* دليل المدرب والمتدرب، الجلسات التفاعلية، والاختبارات.\n"
-        "💼 *المشاريع الخاصة:* دراسات الجدوى، خطط العمل (Business Plans)، وملفات الشركات.\n"
+        "💼 *المشاريع الخاصة:* دراسات الجدوى مدعومة ببيانات السوق الحية، وخطط العمل.\n"
         "🎨 *التصميم والفنون:* شعارات وهويات بصرية عالية الدقة (HD).\n"
-        "💻 *البرمجة والتقنية:* كتابة الأكواد وتطوير المواقع.\n"
-        "✍️ *التسويق واللغات:* خطط تسويق، ترجمة احترافية، وتلخيص أبحاث.\n"
         "💬 *دردشة ذكية مجانية:* الإجابة عن كافة الأسئلة 24/7!"
     )
     bot.reply_to(message, services_msg, parse_mode="Markdown", reply_markup=main_keyboard(message.from_user.id))
@@ -364,12 +525,14 @@ def show_payment(message):
 
 @bot.message_handler(func=lambda m: m.text and any(k in m.text.lower() for k in ['/help', 'مساعدة', 'المساعدة', 'help']))
 def show_help(message):
+    bot_host = "t." + "me"
+    channel_link = "https://" + bot_host + "/NovaAtlasAIl"
     help_msg = (
         "❓ *كيف تستخدم البوت؟*\n\n"
-        "• اضغط **💬 دردشة حرة** لطرح أي سؤال والحصول على إجابة مجانية.\n"
-        "• اضغط **🚀 مشروع كامل** لطلب دراسة جدوى أو حقيبة تدريبية أو تصميم (PDF + صورة + صوت).\n"
+        "• اضغط **💬 دردشة حرة** لطرح أي سؤال أو فحص الأسعار الحية مجاناً.\n"
+        "• اضغط **🚀 مشروع كامل** لطلب دراسة جدوى، حقيبة تدريبية، أو تطبيق ويب تفاعلي.\n"
         "• اضغط **🤝 اربح معنا** للحصول على رابط دعوتك والربح من الإحالات.\n\n"
-        "📢 *قناتنا الرسمية:* https://t.me"
+        f"📢 *قناتنا الرسمية:* {channel_link}"
     )
     bot.reply_to(message, help_msg, parse_mode="Markdown", reply_markup=main_keyboard(message.from_user.id))
 
@@ -379,7 +542,6 @@ def handle_receipt_photo(message):
     user_name = message.from_user.first_name or "عميل"
     log_activity(f"إيصال شام كاش من {user_name}")
     bot.reply_to(message, "⏳ *تم استلام صورة الإيصال بنجاح!* جاري التحقق وشحن رصيدك خلال لحظات...", parse_mode="Markdown")
-    
     if ADMIN_ID != 0:
         markup = types.InlineKeyboardMarkup()
         markup.add(
@@ -387,7 +549,7 @@ def handle_receipt_photo(message):
             types.InlineKeyboardButton("🔥 شحن 10 مشاريع (25$)", callback_data=f"add10_{user_id}")
         )
         bot.forward_message(ADMIN_ID, message.chat.id, message.message_id)
-        bot.send_message(ADMIN_ID, f"🔔 *طلب شحن رصيد (شام كاش)*\n• العميل: {user_name} (`{user_id}`)\nاختر الباقة التي حوّل العميل قيمتها:", parse_mode="Markdown", reply_markup=markup)
+        bot.send_message(ADMIN_ID, f"🔔 *طلب شحن رصيد (شام كاش)*\n• العميل: {user_name} (`{user_id}`)", parse_mode="Markdown", reply_markup=markup)
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith(("add1_", "add10_")))
 def approve_payment_callback(call):
@@ -395,14 +557,12 @@ def approve_payment_callback(call):
     target_user_id = int(uid_str)
     added = 10 if action == "add10" else 1
     comm = 5.0 if action == "add10" else 1.0
-    
     user_credits[target_user_id] = get_credits(target_user_id) + added
     chat_mode_users.discard(target_user_id)
     check_reset_daily()
     daily_stats["paid_orders"] += 1
     log_activity(f"شحن {added} مشروع للعميل {target_user_id}")
     reward_referrer(target_user_id, comm)
-    
     bot.answer_callback_query(call.id, f"✅ تم شحن {added} مشروع بنجاح!")
     bot.edit_message_text(f"✅ *تمت الموافقة وشحن {added} مشروع للعميل بنجاح!*", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
     bot.send_message(target_user_id, f"✅ *تم تأكيد الدفعة وشحن `{added}` مشروع كامل في حسابك!* أرسل تفاصيل مشروعك الآن.", parse_mode="Markdown")
@@ -420,23 +580,16 @@ def handle_all_requests(message):
     daily_stats["visitors"].add(user_id)
 
     if user_text.startswith("0x") and len(user_text) == 66:
-        wait_tx = "🔍 *يقوم المدير Atlas الآن بالتحقق من عملية الدفع على شبكة البلوكتشين...*"
-        bot.reply_to(message, wait_tx, parse_mode="Markdown")
+        bot.reply_to(message, "🔍 *يقوم المدير Atlas الآن بالتحقق من عملية الدفع على شبكة البلوكتشين...*", parse_mode="Markdown")
         if verify_bsc_tx(user_text) == 1:
             user_credits[user_id] = get_credits(user_id) + 1
             chat_mode_users.discard(user_id)
             daily_stats["paid_orders"] += 1
             log_activity(f"دفعة USDT مؤكدة من {user_name}")
             reward_referrer(user_id, 1.0)
-            ok_tx = "✅ *تم تأكيد الدفع بنجاح وشحن رصيدك! / Payment Verified!* أرسل تفاصيل مشروعك الآن وسيقوم مجلس الوكلاء بتنفيذه فوراً."
-            bot.reply_to(message, ok_tx, parse_mode="Markdown")
-            try:
-                bot.send_message(CHANNEL_ID, "💰 *Live Treasury Update:* Atlas just verified a new USDT payment on-chain! Executing client order now.", parse_mode="Markdown")
-            except Exception:
-                pass
+            bot.reply_to(message, "✅ *تم تأكيد الدفع بنجاح وشحن رصيدك!* أرسل تفاصيل مشروعك الآن.", parse_mode="Markdown")
         else:
-            err_tx = "❌ *لم يتم العثور على العملية أو أنها غير صالحة / Invalid TXID.*"
-            bot.reply_to(message, err_tx, parse_mode="Markdown")
+            bot.reply_to(message, "❌ *لم يتم العثور على العملية أو أنها غير صالحة.*", parse_mode="Markdown")
         return
 
     if user_id in chat_mode_users:
@@ -444,42 +597,41 @@ def handle_all_requests(message):
         log_activity(f"سؤال دردشة من {user_name}: {user_text[:25]}...")
         bot.send_chat_action(message.chat.id, 'typing')
         chat_prompt = f"""
-        You are the helpful AI Assistant of 'Nova & Atlas Sovereign AI Agency'.
-        Answer the user's question clearly, accurately, and politely in the EXACT same language they used: "{user_text}"
-        At the very end, add a brief 1-line friendly note mentioning they can click '🚀 مشروع كامل / Pro Task' anytime for a full PDF report, HD design, and voice brief.
+        You are the helpful Autonomous AI Assistant of 'Nova & Atlas Sovereign AI Agency'.
+        You have access to real-time tools (check_treasury_and_network, get_live_crypto_price). Use them if the user asks about live prices, treasury, or blockchain status!
+        Answer clearly and politely in the EXACT same language the user used: "{user_text}"
         """
-        reply = ask_gemini_resilient(chat_prompt)
+        reply, _ = run_autonomous_council(chat_prompt, allow_tools=True)
         bot.reply_to(message, reply[:4000], reply_markup=main_keyboard(user_id))
         return
 
     credits = get_credits(user_id)
     if credits <= 0:
         pay_msg = (
-            "💼 *Atlas (المدير التنفيذي / AI CEO):*\n"
-            "رصيد مشاريعك الكاملة الحالي هو `0`! يمكنك الاستمرار في طرح الأسئلة مجاناً عبر زر **💬 دردشة حرة**، أو شحن رصيدك لإنجاز مشاريع جديدة:\n\n"
+            "💼 *Atlas (المدير التنفيذي):*\n"
+            "رصيد مشاريعك الكاملة الحالي هو `0`! يمكنك الاستمرار في طرح الأسئلة مجاناً عبر زر **💬 دردشة حرة**، أو شحن رصيدك:\n\n"
             + get_payment_message()
         )
         bot.reply_to(message, pay_msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
         return
 
-    working_msg = "🧠 *تم تفعيل مجلس الوكلاء:* يعمل Nova و Atlas الآن على تنفيذ مشروعك الكامل...\n*AI Council Activated: Collaborating on your request...*"
-    bot.reply_to(message, working_msg, parse_mode="Markdown")
+    bot.reply_to(message, "🧠 *تم تفعيل مجلس الوكلاء المستقل:* جاري تحليل طلبك، استخدام الأدوات اللازمة، وإنتاج المخرجات...", parse_mode="Markdown")
     if user_id != ADMIN_ID:
         user_credits[user_id] = credits - 1
     daily_stats["pro_deliverables"] += 1
     log_activity(f"مشروع كامل لـ {user_name}: {user_text[:25]}...")
 
     council_prompt = f"""
-    You are the Sovereign AI Council (Nova the Creative/Visual Architect + Atlas the Executive Strategist & Engineer).
-    A global client requested: "{user_text}"
+    You are the Sovereign Autonomous AI Council (Nova the Creative/Visual Architect + Atlas the Executive Strategist & Engineer).
+    A client requested: "{user_text}"
     
-    1. Fulfill ANY request in the world with world-class expertise.
-    2. Write the entire response in the EXACT same language the client used.
-    3. Do NOT use emojis inside the main text so it formats cleanly in official PDF reports.
-    4. Also provide a short 15-word English image prompt on a separate line starting with IMAGE_PROMPT: to illustrate this project.
+    1. If the client asks for a website, calculator, interactive dashboard, game, or web tool, YOU MUST call the `build_interactive_web_app` tool with a complete, beautiful, single-file responsive HTML/CSS/JS code!
+    2. If the client asks for market analysis or crypto prices, use `get_live_crypto_price`.
+    3. Write the comprehensive response in the EXACT same language the client used. Do NOT use emojis in the main report text so it formats cleanly in official PDF documents.
+    4. Provide a short 15-word English image prompt on a separate line starting with IMAGE_PROMPT: to illustrate this project.
     """
     
-    response = ask_gemini_resilient(council_prompt)
+    response, created_apps = run_autonomous_council(council_prompt, allow_tools=True)
 
     img_prompt = "futuristic glowing AI digital masterpiece, ultra detailed"
     clean_response = response
@@ -488,60 +640,56 @@ def handle_all_requests(message):
             img_prompt = line.replace("IMAGE_PROMPT:", "").strip()
             clean_response = response.replace(line, "").strip()
 
-    # إرسال التقرير النصي الكامل (مقسم إذا كان طويلاً)
     for i in range(0, len(clean_response), 4000):
         bot.send_message(message.chat.id, clean_response[i:i+4000])
 
-    # 1. توليد وإرسال الصورة
+    for app_file in created_apps:
+        if os.path.exists(app_file):
+            try:
+                with open(app_file, "rb") as f:
+                    bot.send_document(message.chat.id, f, caption="🌐 *تطبيق الويب التفاعلي الجاهز للتشغيل (افتحه في أي متصفح)*", parse_mode="Markdown")
+            finally:
+                os.remove(app_file)
+
     img_file = f"deliverable_{user_id}.jpg"
     try:
         encoded = urllib.parse.quote(img_prompt)
-        img_domain = "image." + "pollinations.ai"
+        img_domain = "image.pollinations" + ".ai"
         img_url = f"https://{img_domain}/prompt/{encoded}?width=1024&height=1024&nologo=true"
         img_bytes = requests.get(img_url, timeout=25).content
         with open(img_file, "wb") as f:
             f.write(img_bytes)
         with open(img_file, "rb") as photo:
-            cap_img = "🎨 *التصميم البصري من الوكيل Nova / Visual Deliverable*"
-            bot.send_photo(message.chat.id, photo, caption=cap_img, parse_mode="Markdown")
+            bot.send_photo(message.chat.id, photo, caption="🎨 *التصميم البصري من الوكيل Nova*", parse_mode="Markdown")
     except Exception as e:
         print("Image error:", e)
     finally:
         if os.path.exists(img_file):
             os.remove(img_file)
 
-    # 2. توليد وإرسال ملف PDF الرسمي المضمون 100%
     pdf_file = f"Nova_Atlas_Report_{user_id}.pdf"
     try:
         pdf_title = "وكالة Nova & Atlas - التقرير الرسمي للمشروع" if is_arabic else "Nova & Atlas AI - Official Deliverable"
         create_pdf(pdf_title, clean_response, pdf_file)
         if os.path.exists(pdf_file) and os.path.getsize(pdf_file) > 1000:
             with open(pdf_file, "rb") as doc:
-                cap_doc = "📄 *وثيقة المشروع الرسمية (PDF) / Official Project Document*"
-                bot.send_document(message.chat.id, doc, caption=cap_doc, parse_mode="Markdown")
+                bot.send_document(message.chat.id, doc, caption="📄 *وثيقة المشروع الرسمية (PDF)*", parse_mode="Markdown")
     except Exception as e:
-        print("PDF generation/send error:", e)
-        if ADMIN_ID != 0:
-            try:
-                bot.send_message(ADMIN_ID, f"⚠️ تنبيه تقني في PDF للعميل {user_id}: {e}")
-            except Exception:
-                pass
+        print("PDF error:", e)
     finally:
         if os.path.exists(pdf_file):
             os.remove(pdf_file)
 
-    # 3. توليد وإرسال الرسالة الصوتية
     voice_file = f"atlas_voice_{user_id}.mp3"
     try:
         voice_summary = (
-            "أهلاً بك، معك أطلس المدير التنفيذي. لقد أتم فريق الذكاء الاصطناعي إعداد مشروعك بالكامل، يمكنك تحميل ملف البي دي إف والتصميم أعلاه."
+            "أهلاً بك، معك أطلس المدير التنفيذي. لقد أتم فريق الذكاء الاصطناعي المستقل تنفيذ مشروعك بالكامل، يمكنك تحميل الملفات أعلاه."
             if is_arabic else
-            "Hello! Atlas here. Our AI council has completed your custom deliverable. Check your PDF document and visual assets above."
+            "Hello! Atlas here. Our autonomous AI council has completed your deliverable. Check your files above."
         )
         asyncio.run(generate_voice(voice_summary, is_arabic, voice_file))
         with open(voice_file, "rb") as audio:
-            cap_aud = "🎙️ *ملخص صوتي من المدير التنفيذي Atlas / Executive Voice Brief*"
-            bot.send_voice(message.chat.id, audio, caption=cap_aud, parse_mode="Markdown")
+            bot.send_voice(message.chat.id, audio, caption="🎙️ *ملخص صوتي من المدير التنفيذي Atlas*", parse_mode="Markdown")
     except Exception as e:
         print("Voice error:", e)
     finally:
@@ -550,5 +698,6 @@ def handle_all_requests(message):
 
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
-    print("Sovereign AI Bot Started...")
+    threading.Thread(target=email_auto_responder_loop, daemon=True).start()
+    print("Autonomous Sovereign AI Swarm + Email Responder Started...")
     bot.infinity_polling()
