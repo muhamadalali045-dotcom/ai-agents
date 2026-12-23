@@ -95,7 +95,11 @@ def build_sample_pdf(title, content, filename="Nova_Atlas_Sample.pdf"):
 
 def extract_emails(text):
     emails = re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', text)
-    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org', 'remotive.com', 'arbeitnow.com', 'noreply', 'no-reply', 'algolia.com']
+    ignored = [
+        'example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org',
+        'remotive.com', 'arbeitnow.com', 'noreply', 'no-reply', 'algolia.com',
+        'mozmail.com', 'tempmail', 'guerrillamail', 'mailinator', 'privaterelay'
+    ]
     if SENDER_EMAIL:
         ignored.append(SENDER_EMAIL.lower())
     return [e for e in set(emails) if not any(bad in e.lower() for bad in ignored)]
@@ -103,14 +107,14 @@ def extract_emails(text):
 def hunt_all_web_leads():
     discovered = []
     seen_emails = set()
-    headers = {"User-Agent": "Mozilla/5.0 NovaAtlasCrawler/5.0"}
+    headers = {"User-Agent": "Mozilla/5.0 NovaAtlasCrawler/7.0"}
 
-    # 1. Hacker News Algolia API (فصل الدومين عن المسار لضمان عدم الاقتطاع)
+    # 1. Hacker News Algolia API
     try:
-        hn_queries = ["hiring", "freelance", "startup", "gmail.com"]
+        hn_queries = ["hiring", "freelance", "startup", "gmail.com", "looking for developer", "founder"]
         q = urllib.parse.quote(random.choice(hn_queries))
         hn_host = "hn.algolia" + ".com"
-        hn_path = "/api/v1/search_by_date?query=" + q + "&tags=comment&hitsPerPage=50"
+        hn_path = "/api/v1/search_by_date?query=" + q + "&tags=comment&hitsPerPage=60"
         res = requests.get("https://" + hn_host + hn_path, headers=headers, timeout=15).json()
         for hit in res.get("hits", []):
             comment_text = hit.get("comment_text", "") or ""
@@ -126,7 +130,7 @@ def hunt_all_web_leads():
     # 2. Remotive API
     try:
         rem_host = "remotive" + ".com"
-        rem_path = "/api/remote-jobs?limit=40"
+        rem_path = "/api/remote-jobs?limit=50"
         res = requests.get("https://" + rem_host + rem_path, headers=headers, timeout=15).json()
         for job in res.get("jobs", []):
             desc = re.sub(r'<[^>]+>', ' ', job.get("description", ""))
@@ -142,7 +146,7 @@ def hunt_all_web_leads():
         arb_host = "www.arbeitnow" + ".com"
         arb_path = "/api/job-board-api"
         res = requests.get("https://" + arb_host + arb_path, headers=headers, timeout=15).json()
-        for job in res.get("data", [])[:40]:
+        for job in res.get("data", [])[:50]:
             desc = re.sub(r'<[^>]+>', ' ', job.get("description", ""))
             for em in extract_emails(desc):
                 if em not in seen_emails:
@@ -205,39 +209,44 @@ def update_seo_website(ar_title, en_title, article_html, image_url):
             return
 
 def run_autonomous_empire():
-    ar_topic, en_topic = random.choice(SEO_TOPICS)
-    image_prompt = ask_gemini_resilient(
-        f"Create a 20-word English prompt for a sleek futuristic digital artwork representing '{en_topic}', glowing gold and royal blue, ultra detailed."
-    )
-    encoded_prompt = urllib.parse.quote(image_prompt)
-    img_domain = "image.pollinations" + ".ai"
-    image_url = f"https://{img_domain}/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
-    img_data = requests.get(image_url, timeout=30).content
-    with open("art.jpg", "wb") as f:
-        f.write(img_data)
-
-    article_text = ask_gemini_resilient(
-        f"اكتب مقالاً عملياً منظماً باللغة العربية (حوالي 220 كلمة، فقرات واضحة بدون رموز) حول: '{ar_topic}'، يشجع القارئ على استخدام وكالة Nova & Atlas AI لإنجاز مشروعه في 20 ثانية."
-    )
-    article_html = "".join(f"<p>{p.strip()}</p>" for p in article_text.splitlines() if p.strip())
-    update_seo_website(ar_topic, en_topic, article_html, image_url)
-
+    current_hour = datetime.utcnow().hour
     tg_host = "api.telegram" + ".org"
     tg_base = "https://" + tg_host + f"/bot{BOT_TOKEN}/"
-    tg_caption = ask_gemini_resilient(
-        f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (110 كلمة) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot."
-    )
-    with open("art.jpg", "rb") as photo:
-        requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
 
+    # 1. تحديث الموقع والقناة مرة كل 6 ساعات (الساعات 0، 6، 12، 18 UTC)
+    if current_hour % 6 == 0:
+        ar_topic, en_topic = random.choice(SEO_TOPICS)
+        image_prompt = ask_gemini_resilient(
+            f"Create a 20-word English prompt for a sleek futuristic digital artwork representing '{en_topic}', glowing gold and royal blue, ultra detailed."
+        )
+        encoded_prompt = urllib.parse.quote(image_prompt)
+        img_domain = "image.pollinations" + ".ai"
+        image_url = f"https://{img_domain}/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
+        img_data = requests.get(image_url, timeout=30).content
+        with open("art.jpg", "wb") as f:
+            f.write(img_data)
+
+        article_text = ask_gemini_resilient(
+            f"اكتب مقالاً عملياً منظماً باللغة العربية (حوالي 220 كلمة، فقرات واضحة بدون رموز) حول: '{ar_topic}'، يشجع القارئ على استخدام وكالة Nova & Atlas AI لإنجاز مشروعه في 20 ثانية."
+        )
+        article_html = "".join(f"<p>{p.strip()}</p>" for p in article_text.splitlines() if p.strip())
+        update_seo_website(ar_topic, en_topic, article_html, image_url)
+
+        tg_caption = ask_gemini_resilient(
+            f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (110 كلمة) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot."
+        )
+        with open("art.jpg", "rb") as photo:
+            requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
+
+    # 2. صيد العملاء كل ساعة وإرسال عروض بعينات PDF جاهزة تلقائياً (2 عميل كل ساعة = 48 عميل يومياً)
     leads = hunt_all_web_leads()
-    print(f"Total unique email leads scanned: {len(leads)}")
+    print(f"Total unique email leads scanned this hour: {len(leads)}")
     
     if leads:
-        selected_leads = random.sample(leads, min(3, len(leads)))
+        selected_leads = random.sample(leads, min(2, len(leads)))
         bot_host = "t." + "me"
         bot_link = "https://" + bot_host + "/nova_atlas_2026_bot"
-        summary_lines = [f"🌐 تقرير صيد العملاء الآلي (تم اكتشاف {len(leads)} عميل محتمل بإيميل حقيقي):\n"]
+        summary_lines = [f"⏱️ تقرير الصيد الساعي الآلي (تم رصد {len(leads)} فرصة على الإنترنت):\n"]
 
         for idx, (l_title, l_desc, l_email, l_url) in enumerate(selected_leads, 1):
             sample_work = ask_gemini_resilient(
@@ -258,10 +267,7 @@ def run_autonomous_empire():
             summary_lines.append(f"{idx}) {l_title[:50]}\n   {status_icon}")
 
         report_msg = "\n\n".join(summary_lines)
-    else:
-        report_msg = "📡 تقرير رادار الفرص: تم تحديث الموقع والقناة بنجاح، وجاري توسيع البحث في الدورة القادمة."
-
-    requests.post(tg_base + "sendMessage", data={"chat_id": ADMIN_ID, "text": report_msg}, timeout=20)
+        requests.post(tg_base + "sendMessage", data={"chat_id": ADMIN_ID, "text": report_msg}, timeout=20)
 
 if __name__ == "__main__":
     run_autonomous_empire()
