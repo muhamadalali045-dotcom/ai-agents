@@ -2,7 +2,7 @@ name: Run AI Agents
 
 on:
   schedule:
-    - cron: '0 */8 * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -22,7 +22,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install google-genai requests fpdf2 arabic-reshaper python-bidi duckduckgo-search
+          pip install google-genai requests fpdf2 arabic-reshaper python-bidi
 
       - name: Run Autonomous Radar & Web Agent
         env:
