@@ -1,9 +1,10 @@
-google-genai
 pyTelegramBotAPI
+google-genai
 requests
-edge-tts
 fpdf2
-flask
 arabic-reshaper
 python-bidi
-
+edge-tts
+flask
+python-pptx
+beautifulsoup4
