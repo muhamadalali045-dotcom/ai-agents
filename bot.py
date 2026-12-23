@@ -120,59 +120,11 @@ def build_interactive_web_app(app_title: str, html_code: str) -> str:
     except Exception as e:
         return f"فشل إنشاء التطبيق: {e}"
 
-def create_powerpoint_deck(deck_title: str, slides_text: str) -> str:
-    """ينشئ ملف عرض تقديمي احترافي (PowerPoint .pptx) مقسم إلى شرائح مفصولة بـ ---"""
-    try:
-        prs = Presentation()
-        prs.slide_width = Inches(13.333)
-        prs.slide_height = Inches(7.5)
-
-        title_slide = prs.slides.add_slide(prs.slide_layouts[0])
-        bg = title_slide.background
-        fill = bg.fill
-        fill.solid()
-        fill.fore_color.rgb = RGBColor(10, 14, 23)
-        title_slide.shapes.title.text = deck_title[:80]
-        title_slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor(212, 175, 55)
-        if len(title_slide.placeholders) > 1:
-            title_slide.placeholders[1].text = "Prepared by Nova & Atlas Sovereign AI Agency"
-            title_slide.placeholders[1].text_frame.paragraphs[0].font.color.rgb = RGBColor(200, 210, 225)
-
-        raw_slides = [s.strip() for s in slides_text.split("---") if s.strip()]
-        for chunk in raw_slides[:10]:
-            lines = [l.strip() for l in chunk.splitlines() if l.strip()]
-            if not lines:
-                continue
-            s_title = re.sub(r'^[#*-\d\.]+\s*', '', lines[0])[:80]
-            s_body = "\n".join(re.sub(r'^[#*]+\s*', '', l) for l in lines[1:]) or s_title
-
-            slide = prs.slides.add_slide(prs.slide_layouts[1])
-            slide.background.fill.solid()
-            slide.background.fill.fore_color.rgb = RGBColor(17, 24, 39)
-
-            slide.shapes.title.text = s_title
-            slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor(212, 175, 55)
-            slide.shapes.title.text_frame.paragraphs[0].font.size = Pt(28)
-
-            tf = slide.placeholders[1].text_frame
-            tf.text = s_body[:900]
-            for p in tf.paragraphs:
-                p.font.color.rgb = RGBColor(241, 245, 249)
-                p.font.size = Pt(18)
-
-        safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', deck_title)[:20] or "Presentation"
-        filename = f"NovaAtlas_{safe_name}.pptx"
-        prs.save(filename)
-        return f"FILE_CREATED:{filename}"
-    except Exception as e:
-        return f"فشل إنشاء العرض التقديمي: {e}"
-
 AGENT_TOOLS = [
     check_treasury_and_network,
     get_live_crypto_price,
     audit_website_url,
-    build_interactive_web_app,
-    create_powerpoint_deck
+    build_interactive_web_app
 ]
 
 # ==========================================
@@ -208,8 +160,6 @@ def run_autonomous_council(prompt, allow_tools=True):
                             result = audit_website_url(**fargs)
                         elif fname == "build_interactive_web_app":
                             result = build_interactive_web_app(**fargs)
-                        elif fname == "create_powerpoint_deck":
-                            result = create_powerpoint_deck(**fargs)
                         else:
                             result = "Tool executed."
 
@@ -310,7 +260,7 @@ def email_auto_responder_loop():
         time.sleep(120)
 
 # ==========================================
-# 4. الدوال المساعدة
+# 4. الدوال المساعدة وتوليد الملفات (PDF + PowerPoint + صوت)
 # ==========================================
 
 def get_credits(uid):
@@ -351,7 +301,7 @@ FONT_PATH = ensure_unicode_font()
 
 @app.route('/')
 def home():
-    return "Nova & Atlas Autonomous AI Empire v2.0 is LIVE 24/7!"
+    return "Nova & Atlas Autonomous AI Empire v2.1 is LIVE 24/7!"
 
 def run_web():
     port = int(os.environ.get("PORT", 10000))
@@ -429,6 +379,45 @@ def create_pdf(title, content, filename):
         pdf.set_font("Helvetica", "", 11)
         pdf.multi_cell(pdf.epw, 7, content.encode('latin-1', 'ignore').decode('latin-1'), wrapmode="CHAR")
     pdf.output(filename)
+
+def build_ppt_always(deck_title: str, full_content: str, filename: str):
+    """ينشئ ملف عرض تقديمي PowerPoint (.pptx) منسقاً تلقائياً لكل مشروع (يدعم العربية والإنجليزية)"""
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+
+    title_slide = prs.slides.add_slide(prs.slide_layouts[0])
+    title_slide.background.fill.solid()
+    title_slide.background.fill.fore_color.rgb = RGBColor(10, 14, 23)
+    
+    shaped_main_title = sanitize_and_shape(deck_title)[:80] or "Nova & Atlas AI Presentation"
+    title_slide.shapes.title.text = shaped_main_title
+    title_slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor(212, 175, 55)
+    title_slide.shapes.title.text_frame.paragraphs[0].font.size = Pt(34)
+    if len(title_slide.placeholders) > 1:
+        title_slide.placeholders[1].text = "Nova & Atlas Sovereign AI Agency"
+        title_slide.placeholders[1].text_frame.paragraphs[0].font.color.rgb = RGBColor(200, 210, 225)
+
+    lines = [sanitize_and_shape(l) for l in full_content.splitlines() if sanitize_and_shape(l)]
+    chunks = [lines[i:i+4] for i in range(0, min(len(lines), 32), 4)]
+
+    for idx, chunk in enumerate(chunks, 1):
+        slide = prs.slides.add_slide(prs.slide_layouts[1])
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor(17, 24, 39)
+
+        slide.shapes.title.text = f"Slide {idx} | {shaped_main_title[:35]}"
+        slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor(212, 175, 55)
+        slide.shapes.title.text_frame.paragraphs[0].font.size = Pt(24)
+
+        tf = slide.placeholders[1].text_frame
+        tf.word_wrap = True
+        tf.text = "\n\n".join(chunk)
+        for p in tf.paragraphs:
+            p.font.color.rgb = RGBColor(241, 245, 249)
+            p.font.size = Pt(18)
+
+    prs.save(filename)
 
 async def generate_voice(text, is_arabic=False, filename="voice.mp3"):
     voice_name = "ar-SA-HamedNeural" if is_arabic else "en-US-AndrewNeural"
@@ -675,7 +664,7 @@ def handle_all_requests(message):
         bot.reply_to(message, pay_msg, parse_mode="Markdown", reply_markup=main_keyboard(user_id))
         return
 
-    bot.reply_to(message, "🧠 *تم تفعيل مجلس الوكلاء المستقل:* جاري التنفيذ وتوليد الملفات (PDF + PowerPoint + تصميم + صوت)...", parse_mode="Markdown")
+    bot.reply_to(message, "🧠 *تم تفعيل مجلس الوكلاء المستقل:* جاري التنفيذ وتوليد كافة الملفات (PDF + PowerPoint + تصميم + صوت)...", parse_mode="Markdown")
     if user_id != ADMIN_ID:
         user_credits[user_id] = credits - 1
     daily_stats["pro_deliverables"] += 1
@@ -685,11 +674,10 @@ def handle_all_requests(message):
     You are the Sovereign Autonomous AI Council (Nova + Atlas).
     A client requested: "{user_text}"
     
-    1. YOU MUST call `create_powerpoint_deck` with a structured 5-to-7 slide presentation (separated by ---) summarizing this project/topic!
-    2. If the client asks for a website, calculator, or web tool, ALSO call `build_interactive_web_app` with full responsive HTML/CSS/JS code!
-    3. If the client provides a website URL to analyze, call `audit_website_url`.
-    4. Write the comprehensive report in the EXACT same language the client used (without emojis so PDF formats cleanly).
-    5. Add a short 15-word English image prompt on a separate line starting with IMAGE_PROMPT:
+    1. If the client asks for a website, calculator, or web tool, call `build_interactive_web_app` with full responsive HTML/CSS/JS code!
+    2. If the client provides a website URL to analyze, call `audit_website_url`.
+    3. Write a detailed, well-structured report (with clear headings and bullet points across 6-8 sections) in the EXACT same language the client used (without emojis so PDF and PowerPoint format cleanly).
+    4. Add a short 15-word English image prompt on a separate line starting with IMAGE_PROMPT:
     """
     
     response, created_files = run_autonomous_council(council_prompt, allow_tools=True)
@@ -707,9 +695,8 @@ def handle_all_requests(message):
     for fpath in created_files:
         if os.path.exists(fpath):
             try:
-                cap = "📊 *العرض التقديمي الاحترافي (PowerPoint .pptx)*" if fpath.endswith(".pptx") else "🌐 *تطبيق الويب التفاعلي (.html)*"
                 with open(fpath, "rb") as f:
-                    bot.send_document(message.chat.id, f, caption=cap, parse_mode="Markdown")
+                    bot.send_document(message.chat.id, f, caption="🌐 *تطبيق الويب التفاعلي (.html)*", parse_mode="Markdown")
             finally:
                 os.remove(fpath)
 
@@ -742,6 +729,19 @@ def handle_all_requests(message):
         if os.path.exists(pdf_file):
             os.remove(pdf_file)
 
+    ppt_file = f"Nova_Atlas_Slides_{user_id}.pptx"
+    try:
+        ppt_title = "عرض تقديمي - وكالة Nova & Atlas" if is_arabic else "Nova & Atlas AI - Executive Deck"
+        build_ppt_always(ppt_title, clean_response, ppt_file)
+        if os.path.exists(ppt_file) and os.path.getsize(ppt_file) > 1000:
+            with open(ppt_file, "rb") as ppt_doc:
+                bot.send_document(message.chat.id, ppt_doc, caption="📊 *العرض التقديمي الاحترافي (PowerPoint .pptx)*", parse_mode="Markdown")
+    except Exception as e:
+        print("PPTX error:", e)
+    finally:
+        if os.path.exists(ppt_file):
+            os.remove(ppt_file)
+
     voice_file = f"atlas_voice_{user_id}.mp3"
     try:
         voice_summary = (
@@ -761,5 +761,5 @@ def handle_all_requests(message):
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
     threading.Thread(target=email_auto_responder_loop, daemon=True).start()
-    print("Autonomous Sovereign AI Empire v2.0 Started...")
+    print("Autonomous Sovereign AI Empire v2.1 Started...")
     bot.infinity_polling()
