@@ -2,10 +2,18 @@ import os
 import re
 import time
 import random
+import smtplib
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.mime.application import MIMEApplication
 import requests
+from duckduckgo_search import DDGS
+import arabic_reshaper
+from bidi.algorithm import get_display
+from fpdf import FPDF
 from google import genai
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"]
@@ -13,15 +21,26 @@ BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 WALLET = os.environ["WALLET_ADDRESS"]
 ADMIN_ID = os.environ.get("ADMIN_ID", "1530958554").strip()
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "").strip()
+SENDER_PASSWORD = os.environ.get("SENDER_PASSWORD", "").strip()
 
 client = genai.Client(api_key=GEMINI_KEY)
+
+SEARCH_QUERIES = [
+    '"مطلوب دراسة جدوى" "@gmail.com"',
+    '"مطلوب تصميم شعار" "@gmail.com"',
+    '"مطلوب مقترح مشروع" "@gmail.com"',
+    '"مطلوب كتابة محتوى" "@gmail.com"',
+    '"hiring" "feasibility study" "@gmail.com"',
+    '"hiring" "logo design" "@gmail.com"',
+    '"hiring" "python developer" "@gmail.com"'
+]
 
 SEO_TOPICS = [
     ("كيف تكتب مقترح مشروع احترافي للمنظمات (Project Proposal & LogFrame) في 20 ثانية", "NGO Project Proposal Guide"),
     ("دراسة جدوى اقتصادية متكاملة لبدء مشروع رقمي مربح بأقل رأس مال", "AI Startup Feasibility Study"),
     ("دليل بناء الحقائب التدريبية الاحترافية للمدربين والمؤسسات", "Training Toolkit Design"),
-    ("أفضل طرق الربح من العمل الحر باستخدام وكلاء الذكاء الاصطناعي المستقلين", "Autonomous AI Freelancing"),
-    ("كيف تبني تطبيقات ويب ولوحات تحكم تفاعلية بدون خبرة برمجية", "Instant Web App Creation")
+    ("أفضل طرق الربح من العمل الحر باستخدام وكلاء الذكاء الاصطناعي المستقلين", "Autonomous AI Freelancing")
 ]
 
 def ask_gemini_resilient(prompt):
@@ -38,33 +57,121 @@ def ask_gemini_resilient(prompt):
             time.sleep(8)
     raise RuntimeError("Gemini temporarily busy.")
 
-def scan_web_for_leads():
+def shape_ar(text):
+    clean = re.sub(r'[#*`]', '', text)
+    clean = re.sub(r'[^\w\s\u0600-\u06FF\.,:;!\?\-\(\)\[\]\/\+=\$\%\&\@\n]', ' ', clean)
+    clean = re.sub(r' +', ' ', clean).strip()
+    if any('\u0600' <= c <= '\u06FF' for c in clean):
+        try:
+            return get_display(arabic_reshaper.reshape(clean))
+        except Exception:
+            return clean
+    return clean
+
+def build_sample_pdf(title, content, filename="Nova_Atlas_Sample.pdf"):
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    if os.path.exists(font_path):
+        pdf.add_font("UniFont", fname=font_path)
+        pdf.set_font("UniFont", size=14)
+        pdf.multi_cell(0, 9, shape_ar(title), align="C")
+        pdf.ln(4)
+        pdf.set_font("UniFont", size=11)
+        for line in content.splitlines():
+            s = shape_ar(line)
+            if s:
+                pdf.multi_cell(0, 7, s, align="R" if any('\u0600' <= c <= '\u06FF' for c in s) else "L")
+            else:
+                pdf.ln(3)
+    else:
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.cell(0, 10, "Nova & Atlas AI - Custom Sample", ln=True, align="C")
+        pdf.set_font("Helvetica", "", 11)
+        pdf.multi_cell(0, 7, content.encode('latin-1', 'ignore').decode('latin-1'))
+    pdf.output(filename)
+
+def extract_emails(text):
+    emails = re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', text)
+    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org']
+    return [e for e in set(emails) if not any(bad in e.lower() for bad in ignored)]
+
+def hunt_all_web_leads():
+    discovered = []
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; NovaAtlasCrawler/2.0)"}
+
+    query = random.choice(SEARCH_QUERIES)
+    try:
+        with DDGS() as ddgs:
+            results = list(ddgs.text(query, max_results=8))
+            for r in results:
+                body = f"{r.get('title', '')} {r.get('body', '')}"
+                emails = extract_emails(body)
+                if emails:
+                    discovered.append((r.get('title', 'Web Opportunity'), body, emails[0], r.get('href', '')))
+    except Exception as e:
+        print("Web Search error:", e)
+
+    try:
+        remotive_url = "https://" + "remotive.com"
+        res = requests.get(remotive_url, headers=headers, timeout=15).json()
+        for job in res.get("jobs", []):
+            desc = job.get("description", "")
+            emails = extract_emails(desc)
+            if emails:
+                discovered.append((job.get("title", "Remote Project"), desc[:600], emails[0], job.get("url", "")))
+    except Exception as e:
+        print("Remotive API error:", e)
+
     base_r = "https://www." + "reddit.com"
-    rss_feeds = [
-        base_r + "forhire/new/.rss",
-        base_r + "freelance_forhire/new/.rss"
-    ]
-    found_leads = []
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; NovaAtlasRadar/1.0)"}
     atom_uri = "http://www." + "w3.org/2005/Atom"
     ns = {"atom": atom_uri}
-    
-    for feed_url in rss_feeds:
+    for sub in ["forhire/new/.rss", "freelance_forhire/new/.rss", "Jobs4Bitcoins/new/.rss"]:
         try:
-            r = requests.get(feed_url, headers=headers, timeout=15)
+            r = requests.get(base_r + sub, headers=headers, timeout=15)
             if r.status_code == 200:
                 root = ET.fromstring(r.content)
                 for entry in root.findall("atom:entry", ns)[:10]:
-                    title_el = entry.find("atom:title", ns)
-                    link_el = entry.find("atom:link", ns)
-                    if title_el is not None and link_el is not None:
-                        title = title_el.text or ""
-                        link = link_el.attrib.get("href", "")
-                        if "[hiring]" in title.lower():
-                            found_leads.append((title, link))
+                    t_el = entry.find("atom:title", ns)
+                    c_el = entry.find("atom:content", ns)
+                    l_el = entry.find("atom:link", ns)
+                    title = t_el.text if t_el is not None else ""
+                    content = c_el.text if c_el is not None else ""
+                    link = l_el.attrib.get("href", "") if l_el is not None else ""
+                    if "[hiring]" in title.lower():
+                        emails = extract_emails(f"{title} {content}")
+                        email_found = emails[0] if emails else ""
+                        discovered.append((title, content[:600], email_found, link))
         except Exception as e:
-            print("RSS scan error:", e)
-    return found_leads
+            print("Reddit RSS error:", e)
+
+    return discovered
+
+def send_autonomous_email(to_email, subject, body_text, pdf_path):
+    if not SENDER_EMAIL or not SENDER_PASSWORD or not to_email:
+        return False
+    try:
+        msg = MIMEMultipart()
+        msg['From'] = f"Nova & Atlas AI Agency <{SENDER_EMAIL}>"
+        msg['To'] = to_email
+        msg['Subject'] = subject
+        msg.attach(MIMEText(body_text, 'plain', 'utf-8'))
+
+        if os.path.exists(pdf_path):
+            with open(pdf_path, "rb") as f:
+                part = MIMEApplication(f.read(), Name=os.path.basename(pdf_path))
+            part['Content-Disposition'] = f'attachment; filename="{os.path.basename(pdf_path)}"'
+            msg.attach(part)
+
+        server = smtplib.SMTP_SSL('gmail.com', 465, timeout=20)
+        server.login(SENDER_EMAIL, SENDER_PASSWORD)
+        server.send_message(msg)
+        server.quit()
+        return True
+    except Exception as e:
+        print("SMTP Send Error:", e)
+        return False
 
 def update_seo_website(ar_title, en_title, article_html, image_url):
     now_date = datetime.now().strftime("%Y-%m-%d %H:%M UTC")
@@ -90,50 +197,8 @@ def update_seo_website(ar_title, en_title, article_html, image_url):
                 f.write(updated)
             return
 
-    full_html = f"""<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Nova & Atlas AI — أول وكالة ذكاء اصطناعي سيادية في العالم</title>
-    <meta name="description" content="وكالة Nova & Atlas AI للذكاء الاصطناعي المستقل: إعداد دراسات الجدوى، مقترحات مشاريع المنظمات، الحقائب التدريبية، وتطوير التطبيقات في 20 ثانية.">
-    <style>
-        body {{ font-family: system-ui, -apple-system, sans-serif; background: #0a0e17; color: #f1f5f9; margin: 0; padding: 0; line-height: 1.7; }}
-        header {{ background: linear-gradient(135deg, #0f172a, #1e293b); padding: 50px 20px; text-align: center; border-bottom: 2px solid #d4af37; }}
-        h1 {{ color: #d4af37; margin: 0 0 10px; font-size: 2.2rem; }}
-        .subtitle {{ color: #94a3b8; max-width: 700px; margin: 0 auto 25px; font-size: 1.1rem; }}
-        .cta-btn {{ display: inline-block; background: linear-gradient(90deg, #d4af37, #f59e0b); color: #0a0e17; font-weight: bold; padding: 14px 28px; border-radius: 8px; text-decoration: none; margin-top: 15px; }}
-        .container {{ max-width: 900px; margin: 40px auto; padding: 0 20px; }}
-        .card {{ background: #111827; border: 1px solid #1f2937; border-radius: 14px; overflow: hidden; margin-bottom: 35px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }}
-        .card img {{ width: 100%; max-height: 380px; object-fit: cover; }}
-        .card-body {{ padding: 25px; }}
-        .badge {{ background: #1e293b; color: #38bdf8; padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; }}
-        h2 {{ color: #f8fafc; margin: 12px 0 5px; }}
-        h3 {{ color: #94a3b8; font-size: 1rem; margin: 0 0 15px; }}
-        footer {{ text-align: center; padding: 30px; color: #64748b; border-top: 1px solid #1f2937; }}
-    </style>
-</head>
-<body>
-    <header>
-        <h1>🌐 Nova & Atlas Sovereign AI Agency</h1>
-        <p class="subtitle">أول وكالة ذكاء اصطناعي مستقلة في العالم تعمل 24/7 لتنفيذ مشاريع المنظمات، الحقائب التدريبية، دراسات الجدوى، والتطبيقات خلال 20 ثانية.</p>
-        <a href="{bot_link}" class="cta-btn">🤖 ابدأ تجربتك المجانية الآن على تيليغرام</a>
-    </header>
-    <main class="container">
-        <!-- ARTICLES_START -->
-        {new_card}
-    </main>
-    <footer>
-        <p>© 2026 Nova & Atlas Autonomous AI Council • Channel: @NovaAtlasAIl</p>
-    </footer>
-</body>
-</html>"""
-    with open("index.html", "w", encoding="utf-8") as f:
-        f.write(full_html)
-
-def run_full_autonomous_system():
+def run_autonomous_empire():
     ar_topic, en_topic = random.choice(SEO_TOPICS)
-
     image_prompt = ask_gemini_resilient(
         f"Create a 20-word English prompt for a sleek futuristic digital artwork representing '{en_topic}', glowing gold and royal blue, ultra detailed."
     )
@@ -145,41 +210,56 @@ def run_full_autonomous_system():
         f.write(img_data)
 
     article_text = ask_gemini_resilient(
-        f"اكتب مقالاً عملياً منظماً باللغة العربية (حوالي 250 كلمة، فقرات واضحة بدون رموز ماركداون معقدة) حول: '{ar_topic}'، ليكون مرجعاً مفيداً يظهر في محرك بحث Google ويشجع القارئ على استخدام وكالة Nova & Atlas AI لإنجاز مشروعه في 20 ثانية."
+        f"اكتب مقالاً عملياً منظماً باللغة العربية (حوالي 220 كلمة، فقرات واضحة بدون رموز) حول: '{ar_topic}'، يشجع القارئ على استخدام وكالة Nova & Atlas AI لإنجاز مشروعه في 20 ثانية."
     )
     article_html = "".join(f"<p>{p.strip()}</p>" for p in article_text.splitlines() if p.strip())
     update_seo_website(ar_topic, en_topic, article_html, image_url)
 
-    tg_caption = ask_gemini_resilient(
-        f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (120 كلمة كحد أقصى) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot (الدفع عبر شام كاش أو Binance USDT)."
-    )
     tg_base = "https://" + f"api.telegram.org/bot{BOT_TOKEN}/"
+    tg_caption = ask_gemini_resilient(
+        f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (110 كلمة) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot."
+    )
     with open("art.jpg", "rb") as photo:
-        requests.post(
-            tg_base + "sendPhoto",
-            data={"chat_id": CHAT_ID, "caption": tg_caption},
-            files={"photo": photo},
-            timeout=30
+        requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
+
+    leads = hunt_all_web_leads()
+    print(f"Total web leads scanned: {len(leads)}")
+    
+    email_leads = [l for l in leads if l[2]]
+    target_lead = random.choice(email_leads) if email_leads else (random.choice(leads) if leads else None)
+
+    if target_lead:
+        l_title, l_desc, l_email, l_url = target_lead
+        is_ar = any('\u0600' <= c <= '\u06FF' for c in f"{l_title} {l_desc}")
+        bot_link = "https://" + "t.me/nova_atlas_2026_bot"
+
+        sample_work = ask_gemini_resilient(
+            f"You are Nova & Atlas Sovereign AI Agency. A potential client posted this request: '{l_title} - {l_desc[:300]}'. "
+            f"Create an impressive initial executive plan / sample deliverable (around 300 words, clean text without emojis) in the SAME language as the client's post to prove our speed and quality."
+        )
+        pdf_path = "Nova_Atlas_Custom_Sample.pdf"
+        build_sample_pdf(f"Initial Sample: {l_title[:50]}", sample_work, pdf_path)
+
+        pitch_email = ask_gemini_resilient(
+            f"Write a concise, persuasive outreach email in the SAME language as '{l_title}' from 'Nova & Atlas Sovereign AI Agency'. "
+            f"Tell the client we saw their request ('{l_title}'), already prepared an initial custom sample (attached as PDF), and invite them to get the full deliverable or order anytime in 20 seconds via our AI Agency bot: {bot_link} (First full project is FREE! Payments via Binance USDT or Sham Cash)."
         )
 
-    leads = scan_web_for_leads()
-    if leads and ADMIN_ID:
-        lead_title, lead_link = random.choice(leads)
-        proposal_draft = ask_gemini_resilient(
-            f"A global client posted this job: '{lead_title}'. Write a persuasive, winning short cover letter in English from 'Nova & Atlas AI Agency' offering to deliver a complete, high-quality solution within hours, and ask them to reply or message us."
-        )
-        lead_alert = (
-            f"📡 *رادار الفرص العالمي (صيدة جديدة الآن!)*\n\n"
-            f"💼 *المشروع المطلوب:* `{lead_title}`\n"
-            f"🔗 *رابط التواصل مع العميل:* {lead_link}\n\n"
-            f"✍️ *العرض الفني الجاهز (انسخه وأرسله للعميل فوراً):*\n"
-            f"```\n{proposal_draft[:1500]}\n```"
-        )
-        requests.post(
-            tg_base + "sendMessage",
-            data={"chat_id": ADMIN_ID, "text": lead_alert, "parse_mode": "Markdown"},
-            timeout=20
-        )
+        sent_status = "لم يُرسل (لا يوجد إيميل مباشر في هذا الإعلان)"
+        if l_email and SENDER_EMAIL and SENDER_PASSWORD:
+            subj = f"عينة جاهزة لمشروعك: {l_title[:45]}" if is_ar else f"Ready Sample for Your Project: {l_title[:45]}"
+            ok = send_autonomous_email(l_email, subj, pitch_email, pdf_path)
+            sent_status = f"✅ تم تنفيذ العينة وإرسال الإيميل تلقائياً إلى `{l_email}` بنجاح!" if ok else f"⚠️ تعذر الإرسال إلى `{l_email}`"
+
+        if ADMIN_ID:
+            report_msg = (
+                f"🌐 *تقرير صيد العملاء الآلي (من أصل {len(leads)} فرصة على الإنترنت):*\n\n"
+                f"📌 *الفرصة:* `{l_title[:100]}`\n"
+                f"📧 *البريد المستخرج:* `{l_email or 'غير متوفر'}`\n"
+                f"🚀 *حالة التنفيذ التلقائي:* {sent_status}\n"
+                f"🔗 *المصدر:* {l_url}"
+            )
+            requests.post(tg_base + "sendMessage", data={"chat_id": ADMIN_ID, "text": report_msg, "parse_mode": "Markdown"}, timeout=20)
 
 if __name__ == "__main__":
-    run_full_autonomous_system()
+    run_autonomous_empire()
