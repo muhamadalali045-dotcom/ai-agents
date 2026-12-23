@@ -70,28 +70,41 @@ def shape_ar(text):
     return clean
 
 def build_sample_pdf(title, content, filename="Nova_Atlas_Sample.pdf"):
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_auto_page_break(auto=True, margin=15)
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-    if os.path.exists(font_path):
-        pdf.add_font("UniFont", fname=font_path)
-        pdf.set_font("UniFont", size=14)
-        pdf.multi_cell(0, 9, shape_ar(title), align="C")
-        pdf.ln(4)
-        pdf.set_font("UniFont", size=11)
-        for line in content.splitlines():
-            s = shape_ar(line)
-            if s:
-                pdf.multi_cell(0, 7, s, align="R" if any('\u0600' <= c <= '\u06FF' for c in s) else "L")
-            else:
-                pdf.ln(3)
-    else:
+    try:
+        pdf = FPDF()
+        pdf.set_margins(15, 15, 15)
+        pdf.add_page()
+        pdf.set_auto_page_break(auto=True, margin=15)
+        font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        if os.path.exists(font_path):
+            pdf.add_font("UniFont", fname=font_path)
+            pdf.set_font("UniFont", size=14)
+            pdf.set_x(15)
+            pdf.multi_cell(pdf.epw, 9, shape_ar(title), align="C", wrapmode="CHAR")
+            pdf.ln(4)
+            pdf.set_font("UniFont", size=11)
+            for line in content.splitlines():
+                s = shape_ar(line)
+                if s:
+                    pdf.set_x(15)
+                    pdf.multi_cell(pdf.epw, 7, s, align="R" if any('\u0600' <= c <= '\u06FF' for c in s) else "L", wrapmode="CHAR")
+                else:
+                    pdf.ln(3)
+        else:
+            pdf.set_font("Helvetica", "B", 14)
+            pdf.cell(0, 10, "Nova & Atlas AI - Custom Sample", ln=True, align="C")
+            pdf.set_font("Helvetica", "", 11)
+            pdf.multi_cell(pdf.epw, 7, content.encode('latin-1', 'ignore').decode('latin-1'), wrapmode="CHAR")
+        pdf.output(filename)
+    except Exception as e:
+        print("PDF fallback due to:", e)
+        pdf = FPDF()
+        pdf.add_page()
         pdf.set_font("Helvetica", "B", 14)
-        pdf.cell(0, 10, "Nova & Atlas AI - Custom Sample", ln=True, align="C")
+        pdf.cell(0, 10, "Nova & Atlas Sovereign AI Agency", ln=True, align="C")
         pdf.set_font("Helvetica", "", 11)
-        pdf.multi_cell(0, 7, content.encode('latin-1', 'ignore').decode('latin-1'))
-    pdf.output(filename)
+        pdf.multi_cell(0, 8, "Your custom AI deliverable sample is ready. Contact @nova_atlas_2026_bot on Telegram.")
+        pdf.output(filename)
 
 def extract_emails(text):
     emails = re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', text)
@@ -105,7 +118,6 @@ def hunt_all_web_leads():
     seen_emails = set()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NovaAtlasCrawler/3.0"}
 
-    # 1. البحث المكثف في الإنترنت المفتوح (3 استعلامات متنوعة في كل دورة)
     for query in random.sample(SEARCH_QUERIES, 3):
         try:
             with DDGS() as ddgs:
@@ -119,9 +131,8 @@ def hunt_all_web_leads():
         except Exception as e:
             print("Web Search error:", e)
 
-    # 2. البحث في بوابة الوظائف العالمية Remotive API
     try:
-        remotive_api = "https://remotive.com" + "/api/remote-jobs?limit=25"
+        remotive_api = "https://" + "remotive.com"
         res = requests.get(remotive_api, headers=headers, timeout=15).json()
         for job in res.get("jobs", []):
             desc = job.get("description", "")
@@ -132,9 +143,8 @@ def hunt_all_web_leads():
     except Exception as e:
         print("Remotive API error:", e)
 
-    # 3. البحث في منتديات العمل الحر Reddit RSS
-    base_r = "https://reddit.com" + "/r/"
-    atom_uri = "http://w3.org" + "/2005/Atom"
+    base_r = "https://www." + "reddit.com"
+    atom_uri = "http://www." + "w3.org/2005/Atom"
     ns = {"atom": atom_uri}
     for sub in ["forhire/new/.rss", "freelance_forhire/new/.rss", "Jobs4Bitcoins/new/.rss"]:
         try:
@@ -187,7 +197,7 @@ def send_autonomous_email(to_email, subject, body_text, pdf_path):
 
 def update_seo_website(ar_title, en_title, article_html, image_url):
     now_date = datetime.now().strftime("%Y-%m-%d %H:%M UTC")
-    bot_link = "https://t.me" + "/nova_atlas_2026_bot"
+    bot_link = "https://" + "t.me/nova_atlas_2026_bot"
     new_card = f"""
     <article class="card">
         <img src="{image_url}" alt="{en_title}" loading="lazy"/>
@@ -227,20 +237,19 @@ def run_autonomous_empire():
     article_html = "".join(f"<p>{p.strip()}</p>" for p in article_text.splitlines() if p.strip())
     update_seo_website(ar_topic, en_topic, article_html, image_url)
 
-    tg_base = "https://telegram.org" + f"/bot{BOT_TOKEN}/"
+    tg_base = "https://api." + f"telegram.org/bot{BOT_TOKEN}/"
     tg_caption = ask_gemini_resilient(
         f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (110 كلمة) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot."
     )
     with open("art.jpg", "rb") as photo:
         requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
 
-    # صيد العملاء وإرسال ما يصل إلى 3 عروض بعينات PDF جاهزة تلقائياً
     leads = hunt_all_web_leads()
     print(f"Total unique email leads scanned: {len(leads)}")
     
     if leads:
         selected_leads = random.sample(leads, min(3, len(leads)))
-        bot_link = "https://t.me" + "/nova_atlas_2026_bot"
+        bot_link = "https://" + "t.me/nova_atlas_2026_bot"
         summary_lines = [f"🌐 تقرير صيد العملاء الآلي (تم اكتشاف {len(leads)} عميل محتمل على الإنترنت):\n"]
 
         for idx, (l_title, l_desc, l_email, l_url) in enumerate(selected_leads, 1):
@@ -250,7 +259,7 @@ def run_autonomous_empire():
                 f"Create an impressive initial executive plan / sample deliverable (around 250 words, clean text without emojis) in the SAME language as the client's post."
             )
             pdf_path = f"Nova_Atlas_Sample_{idx}.pdf"
-            build_sample_pdf(f"Initial Sample: {l_title[:50]}", sample_work, pdf_path)
+            build_sample_pdf(f"Initial Sample: {l_title[:45]}", sample_work, pdf_path)
 
             pitch_email = ask_gemini_resilient(
                 f"Write a concise, persuasive outreach email in the SAME language as '{l_title}' from 'Nova & Atlas Sovereign AI Agency'. "
