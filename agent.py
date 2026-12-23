@@ -95,23 +95,23 @@ def build_sample_pdf(title, content, filename="Nova_Atlas_Sample.pdf"):
 
 def extract_emails(text):
     emails = re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', text)
-    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org', 'remotive.com', 'arbeitnow.com', 'noreply', 'no-reply']
+    ignored = ['example.com', 'sentry.io', 'reddit.com', 'w3.org', 'schema.org', 'remotive.com', 'arbeitnow.com', 'noreply', 'no-reply', 'algolia.com']
     if SENDER_EMAIL:
         ignored.append(SENDER_EMAIL.lower())
     return [e for e in set(emails) if not any(bad in e.lower() for bad in ignored)]
 
-# محرك صيد العملاء عبر واجهات API الرسمية المفتوحة (Hacker News + Remotive + Arbeitnow)
 def hunt_all_web_leads():
     discovered = []
     seen_emails = set()
-    headers = {"User-Agent": "Mozilla/5.0 NovaAtlasCrawler/4.0"}
+    headers = {"User-Agent": "Mozilla/5.0 NovaAtlasCrawler/5.0"}
 
-    # 1. Hacker News Algolia API (أحدث طلبات التوظيف والمشاريع الناشئة مع إيميلات المؤسسين)
+    # 1. Hacker News Algolia API (فصل الدومين عن المسار لضمان عدم الاقتطاع)
     try:
-        hn_queries = ["hiring freelancer", "looking for developer", "startup hiring", "feasibility OR proposal OR design"]
+        hn_queries = ["hiring", "freelance", "startup", "gmail.com"]
         q = urllib.parse.quote(random.choice(hn_queries))
-        hn_url = "https://" + f"algolia.com{q}&tags=comment&hitsPerPage=30"
-        res = requests.get(hn_url, headers=headers, timeout=15).json()
+        hn_host = "hn.algolia" + ".com"
+        hn_path = "/api/v1/search_by_date?query=" + q + "&tags=comment&hitsPerPage=50"
+        res = requests.get("https://" + hn_host + hn_path, headers=headers, timeout=15).json()
         for hit in res.get("hits", []):
             comment_text = hit.get("comment_text", "") or ""
             clean_txt = re.sub(r'<[^>]+>', ' ', comment_text)
@@ -119,14 +119,15 @@ def hunt_all_web_leads():
                 if em not in seen_emails:
                     seen_emails.add(em)
                     title = clean_txt[:70].strip() or "Startup / Tech Project"
-                    discovered.append((title, clean_txt[:500], em, "Hacker News Hiring"))
+                    discovered.append((title, clean_txt[:500], em, "Hacker News"))
     except Exception as e:
         print("HN API error:", e)
 
-    # 2. Remotive Remote Jobs API
+    # 2. Remotive API
     try:
-        rem_url = "https://" + "remotive.com"
-        res = requests.get(rem_url, headers=headers, timeout=15).json()
+        rem_host = "remotive" + ".com"
+        rem_path = "/api/remote-jobs?limit=40"
+        res = requests.get("https://" + rem_host + rem_path, headers=headers, timeout=15).json()
         for job in res.get("jobs", []):
             desc = re.sub(r'<[^>]+>', ' ', job.get("description", ""))
             for em in extract_emails(desc):
@@ -136,11 +137,12 @@ def hunt_all_web_leads():
     except Exception as e:
         print("Remotive API error:", e)
 
-    # 3. Arbeitnow Global Job Board API
+    # 3. Arbeitnow API
     try:
-        arb_url = "https://" + "arbeitnow.com"
-        res = requests.get(arb_url, headers=headers, timeout=15).json()
-        for job in res.get("data", [])[:30]:
+        arb_host = "www.arbeitnow" + ".com"
+        arb_path = "/api/job-board-api"
+        res = requests.get("https://" + arb_host + arb_path, headers=headers, timeout=15).json()
+        for job in res.get("data", [])[:40]:
             desc = re.sub(r'<[^>]+>', ' ', job.get("description", ""))
             for em in extract_emails(desc):
                 if em not in seen_emails:
@@ -167,7 +169,7 @@ def send_autonomous_email(to_email, subject, body_text, pdf_path):
             part['Content-Disposition'] = f'attachment; filename="{os.path.basename(pdf_path)}"'
             msg.attach(part)
 
-        smtp_host = "smtp." + "gmail.com"
+        smtp_host = "smtp.gmail" + ".com"
         server = smtplib.SMTP_SSL(smtp_host, 465, timeout=20)
         server.login(SENDER_EMAIL, SENDER_PASSWORD)
         server.send_message(msg)
@@ -179,7 +181,8 @@ def send_autonomous_email(to_email, subject, body_text, pdf_path):
 
 def update_seo_website(ar_title, en_title, article_html, image_url):
     now_date = datetime.now().strftime("%Y-%m-%d %H:%M UTC")
-    bot_link = "https://" + "t.me/nova_atlas_2026_bot"
+    bot_host = "t." + "me"
+    bot_link = "https://" + bot_host + "/nova_atlas_2026_bot"
     new_card = f"""
     <article class="card">
         <img src="{image_url}" alt="{en_title}" loading="lazy"/>
@@ -207,7 +210,7 @@ def run_autonomous_empire():
         f"Create a 20-word English prompt for a sleek futuristic digital artwork representing '{en_topic}', glowing gold and royal blue, ultra detailed."
     )
     encoded_prompt = urllib.parse.quote(image_prompt)
-    img_domain = "image." + "pollinations.ai"
+    img_domain = "image.pollinations" + ".ai"
     image_url = f"https://{img_domain}/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
     img_data = requests.get(image_url, timeout=30).content
     with open("art.jpg", "wb") as f:
@@ -219,20 +222,21 @@ def run_autonomous_empire():
     article_html = "".join(f"<p>{p.strip()}</p>" for p in article_text.splitlines() if p.strip())
     update_seo_website(ar_topic, en_topic, article_html, image_url)
 
-    tg_base = "https://" + f"api.telegram.org/bot{BOT_TOKEN}/"
+    tg_host = "api.telegram" + ".org"
+    tg_base = "https://" + tg_host + f"/bot{BOT_TOKEN}/"
     tg_caption = ask_gemini_resilient(
         f"اكتب منشوراً قصيراً جذاباً بالعربية والإنجليزية (110 كلمة) يستعرض عمل الوكلاء الجديد حول '{ar_topic}'، ويدعو العملاء لتجربة مشروعهم الأول مجاناً عبر @nova_atlas_2026_bot."
     )
     with open("art.jpg", "rb") as photo:
         requests.post(tg_base + "sendPhoto", data={"chat_id": CHAT_ID, "caption": tg_caption}, files={"photo": photo}, timeout=30)
 
-    # صيد العملاء من واجهات API المفتوحة وإرسال 3 عروض بعينات PDF جاهزة
     leads = hunt_all_web_leads()
     print(f"Total unique email leads scanned: {len(leads)}")
     
     if leads:
         selected_leads = random.sample(leads, min(3, len(leads)))
-        bot_link = "https://" + "t.me/nova_atlas_2026_bot"
+        bot_host = "t." + "me"
+        bot_link = "https://" + bot_host + "/nova_atlas_2026_bot"
         summary_lines = [f"🌐 تقرير صيد العملاء الآلي (تم اكتشاف {len(leads)} عميل محتمل بإيميل حقيقي):\n"]
 
         for idx, (l_title, l_desc, l_email, l_url) in enumerate(selected_leads, 1):
